@@ -48,10 +48,10 @@ universe:
     currency: KRW
     exec_account: KRW
     asset_class: equity_sector
-  "381180":
-    name: "TIGER 미국필라델피아반도체나스닥"
-    currency: KRW
-    exec_account: KRW
+  "SOXX":
+    name: "iShares Semiconductor ETF"
+    currency: USD
+    exec_account: USD
     asset_class: equity_semiconductor
   # ── Equity Individual 제거(2026-07-04) — 개별주(NVDA/TSLA/PLTR/LLY)는 별도 계좌에서
   #    수동 관리. equity_etf로 비중 이관해 USD 수요를 계좌 여력 안으로 눌러 오버플로·wash 제거.
@@ -145,6 +145,8 @@ universe:
 # enabled=true이면 아래 regime_targets는 비상 롤백용으로만 보존되고 매매 목표에 사용되지 않는다.
 fixed_portfolio:
   enabled: true
+  execution_enabled: false  # dry-run 검토 후 true로 전환하기 전까지 실제 주문 차단
+  preserve_existing_account_routes: false  # 역할 우선: SOXX=USD, S&P/QQQ=KRW를 기존 계좌보다 우선
   targets:
     equity_etf:           0.60   # S&P500 45% + Nasdaq100 15%
     equity_semiconductor: 0.05   # SOXX 5%
@@ -274,8 +276,8 @@ asset_routing:
     AVUV: 0.40
   equity_sector:       # KRW 계좌 전용 — 218420(미국S&P500에너지) 100%
     "218420": 1.00
-  equity_semiconductor: # KRW 계좌 전용 — 381180(미국필라델피아반도체) 100%
-    "381180": 1.00
+  equity_semiconductor: # USD 계좌 최우선 — 국내 PHLX ETF와 지수가 다른 SOXX 직접 보유
+    SOXX: 1.00
   # equity_individual 라우팅 제거(2026-07-04) — 개별주 별도 계좌 관리
   equity_developed:    # USD 계좌 전용 — 선진 ex-US
     VEA:  1.00
@@ -318,12 +320,13 @@ account_ratio_fallback:
 # 발동하므로 bond_shortfall(USD 부족)과 상호 배타 — 순환 없음. 2026-07-04 신설.
 reverse_synthetic:
   enabled: true
-  # KRW class → USD 등가 class (asset_routing의 USD 클래스명). 방어 우선순위 순.
+  # KRW class → USD 등가 class. 순서는 신규 부족분의 KRW 우선순위이기도 하다.
+  # S&P500·Nasdaq100을 국내 ETF로 먼저 채우고, 나머지만 USD 등가 ETF로 넘긴다.
   map:
+    equity_etf: equity_etf_usd  # KODEX S&P500/나스닥 → SPY/QQQ
+    gold:       gold_usd        # 411060(KRX금현물)  → GLD
     bond_krw:   bond_usd        # 305080(미국채10년) → IEF/SHY
     cash:       cash_usd        # 469830(초단기채)   → SGOV
-    gold:       gold_usd        # 411060(KRX금현물)  → GLD
-    equity_etf: equity_etf_usd  # KODEX S&P500/나스닥 → SPY/QQQ
 
 # ── 경제적 동일 자산 묶음 (drift 계산 시 합산) ────────────────────────────────
 # 역합성(reverse_synthetic)이 만든 KRW↔USD 쌍은 통화(계좌)만 다르고 노출은 같다.
@@ -373,6 +376,7 @@ vol_targeting:
     - equity_etf
     - equity_factor
     - equity_sector
+    - equity_semiconductor
     - equity_developed
     - equity_emerging
 
@@ -614,7 +618,6 @@ risk:
     - equity_etf
     - equity_factor
     - equity_sector
-    - equity_semiconductor
     - equity_developed
     - equity_emerging
 

@@ -19,7 +19,7 @@ PROXY_MAP: Dict[str, str] = {
     "469830": "BIL",   # SOL 초단기채 → BIL (1-3M T-Bill)
     "261220": "USO",   # KODEX WTI원유선물(H) → USO (WTI crude oil proxy)
     "218420": "XLE",   # KODEX 미국S&P500에너지 → XLE (동일 지수)
-    "381180": "SOXX",  # TIGER 미국필라델피아반도체나스닥 → SOXX
+    "381180": "SOXX",  # 장기실험용 근사 프록시(381180=PHLX, SOXX=NYSE 지수로 완전 동일하지 않음)
     "468370": "TIP",   # KODEX iShares 미국인플레이션국채 → TIP (broad US TIPS)
     "SGOV": "BIL",     # iShares 0-3M T-Bill → BIL (USD 잔여 현금 흡수)
 }

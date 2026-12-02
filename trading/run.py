@@ -944,7 +944,12 @@ def run_execution(config: dict, state: dict, messenger: Messenger, args) -> None
 
     print(f"[{side.upper()}] 트리거 확인: {reason}")
 
-    blended_targets = state.get("saved_blended_targets")
+    fixed_enabled = bool((config.get("fixed_portfolio") or {}).get("enabled", False))
+    blended_targets = (
+        _resolve_strategy_targets(config, {})
+        if fixed_enabled
+        else state.get("saved_blended_targets")
+    )
     saved_blend_probs = state.get("saved_blend_probs")
     eff_vol = float(state.get("saved_eff_vol", state.get("saved_realized_vol", 0.0)))
     regime = state.get("saved_regime", DEFAULT_REGIME)
@@ -955,10 +960,20 @@ def run_execution(config: dict, state: dict, messenger: Messenger, args) -> None
     if not blended_targets:
         print("[오류] 저장된 모니터링 결과 없음 → --mode monitor 먼저 실행 필요")
         return
+    if fixed_enabled:
+        print("[고정 포트폴리오] 저장된 과거 레짐 목표 대신 현재 고정 목표 사용")
+
+    if fixed_enabled and not bool((config.get("fixed_portfolio") or {}).get("execution_enabled", True)):
+        if not args.dry_run:
+            print("[안전 잠금] fixed_portfolio.execution_enabled=false → 실제 주문 실행 중단")
+            return
+        print("[안전 잠금] 실제 주문은 잠겨 있으며 dry-run만 수행")
 
     print("━" * 50)
     print("[4] 계좌 잔고 조회 중...")
-    rebalancer = KisRebalancer(config, messenger=messenger)
+    rebalancer = KisRebalancer(
+        config, messenger=messenger, read_only=bool(args.dry_run)
+    )
     total_krw, total_usd_krw, total_krw_only, current_weights, drawdown = (
         rebalancer.get_portfolio_state()
     )
@@ -1040,7 +1055,41 @@ def run_execution(config: dict, state: dict, messenger: Messenger, args) -> None
 
     print("[8] 리밸런싱 실행...")
     if args.dry_run:
-        print(f"    [dry-run] {side.upper()} 주문 생략")
+        force_full = reason.startswith(("drift", "regime_change", "drawdown_emergency", "force"))
+        planned = rebalancer.preview_orders(
+            current_weights=current_weights,
+            target_usd=target_usd,
+            target_krw=target_krw,
+            total_usd_krw=total_usd_krw,
+            total_krw_only=total_krw_only,
+            side=side,
+            force_full_rebalance=force_full,
+        )
+        planned.sort(key=lambda order: (order[2] > 0, order[0]))
+        sell_total = sum(-amount for _, _, amount, _ in planned if amount < 0)
+        buy_total = sum(amount for _, _, amount, _ in planned if amount > 0)
+        print(f"    [dry-run] 예상 주문 {len(planned)}건 — 주문은 제출하지 않음")
+        for ticker, currency, amount, account in planned:
+            action = "매수" if amount > 0 else "매도"
+            print(f"      {action} {ticker:<8} {abs(amount):>14,.0f}원  ({account}/{currency})")
+        print(f"    [dry-run] 합계: 매도 {sell_total:,.0f}원 / 매수 {buy_total:,.0f}원")
+        if side == "krw":
+            cash = sum(rebalancer._krw_acc_cash.values())
+            print(f"    [dry-run] 현재 KRW 현금: {cash:,.0f}원 (실행 시 매도 체결분 추가)")
+        else:
+            cash = rebalancer._usd_cash_krw
+            print(
+                f"    [dry-run] 현재 USD 현금 환산: {cash:,.0f}원 "
+                "(실행 시 매도 체결분 추가)"
+            )
+        estimated_funds = cash + sell_total
+        funding_gap = estimated_funds - buy_total
+        gap_label = "여유" if funding_gap >= 0 else "부족"
+        print(
+            f"    [dry-run] 단순 재원 추정: 현금+매도 {estimated_funds:,.0f}원, "
+            f"매수 대비 {abs(funding_gap):,.0f}원 {gap_label}"
+        )
+        print("    [dry-run] 실제 매수 한도는 매도 체결·호가·수수료와 KIS 주문가능금액에 따라 더 줄 수 있음")
         return
 
     messenger.send_start(regime, saved_features, confidence=combined_conf)

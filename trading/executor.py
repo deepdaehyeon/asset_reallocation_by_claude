@@ -278,6 +278,15 @@ def _net_equivalent_orders(
     return result
 
 
+def _should_net_equivalent_orders(config: dict) -> bool:
+    """고정 포트폴리오가 계좌 역할을 강제할 때는 계좌 간 주문 상계를 끈다."""
+    fixed = config.get("fixed_portfolio", {}) or {}
+    enforce_account_roles = bool(fixed.get("enabled", False)) and not bool(
+        fixed.get("preserve_existing_account_routes", True)
+    )
+    return not enforce_account_roles
+
+
 # ── SQLite 상태 관리 ─────────────────────────────────────────────────────────
 
 def _db_init(db_path: Path) -> sqlite3.Connection:
@@ -412,8 +421,10 @@ class KisRebalancer:
         config: dict,
         auth_path: Optional[Path] = None,
         messenger: Optional[Messenger] = None,
+        read_only: bool = False,
     ):
         self.config = config
+        self.read_only = read_only
         self.universe: Dict[str, dict] = config["universe"]
         fallback = float(config["rebalancing"].get("usd_krw_fallback", 1380.0))
         self.usd_krw: float = self._fetch_usd_krw(fallback)
@@ -463,8 +474,7 @@ class KisRebalancer:
         self.order_poll_interval_s: float = float(reb_cfg.get("order_poll_interval_s", 2.0))
         self.order_max_retries: int = int(reb_cfg.get("order_max_retries", 4))
 
-    @staticmethod
-    def _fetch_usd_krw(fallback: float) -> float:
+    def _fetch_usd_krw(self, fallback: float) -> float:
         """실시간 USD/KRW 환율 조회. state.json 캐시가 1시간 이내이면 재사용."""
         state = load_state()
         cached_rate = state.get("usd_krw_rate")
@@ -482,9 +492,10 @@ class KisRebalancer:
             from fetcher import fetch_usd_krw
             rate = fetch_usd_krw(fallback)
             print(f"    USD/KRW: {rate:,.1f} (실시간)")
-            state["usd_krw_rate"] = rate
-            state["usd_krw_at"] = datetime.now().isoformat()
-            save_state(state)
+            if not self.read_only:
+                state["usd_krw_rate"] = rate
+                state["usd_krw_at"] = datetime.now().isoformat()
+                save_state(state)
             return rate
         except Exception:
             print(f"    USD/KRW: {fallback:,.1f} (폴백)")
@@ -977,7 +988,7 @@ class KisRebalancer:
         # 동일자산(equivalence group) 상계 — QQQ↔379810처럼 통화만 다른 동일 노출을 팔고
         # 되사는 wash 매매 제거. side 필터 전에 적용해야 USD 매수↔KRW 매도가 상계됨.
         eq_groups = self.config.get("equivalence_groups")
-        if eq_groups:
+        if eq_groups and _should_net_equivalent_orders(self.config):
             _before = sum(abs(a) for _, _, a, _ in all_orders)
             all_orders = _net_equivalent_orders(all_orders, eq_groups, self.min_order_krw)
             _removed = _before - sum(abs(a) for _, _, a, _ in all_orders)
@@ -1154,6 +1165,34 @@ class KisRebalancer:
                 "다음 모니터에서 우선 재시도"
             )
         return order_log, failed_buys, failed_sells
+
+    def preview_orders(
+        self,
+        current_weights: Dict[str, float],
+        target_usd: Dict[str, float],
+        target_krw: Dict[str, float],
+        total_usd_krw: float,
+        total_krw_only: float,
+        side: str = "all",
+        force_full_rebalance: bool = True,
+    ) -> List[Tuple[str, str, float, str]]:
+        """주문을 제출하지 않고 실제 주문 생성·등가자산 상계·계좌 필터까지만 수행한다."""
+        orders = self._build_orders(
+            current_weights,
+            target_usd,
+            target_krw,
+            total_usd_krw,
+            total_krw_only,
+            force_full_rebalance=force_full_rebalance,
+        )
+        groups = self.config.get("equivalence_groups")
+        if groups and _should_net_equivalent_orders(self.config):
+            orders = _net_equivalent_orders(orders, groups, self.min_order_krw)
+        if side == "krw":
+            orders = [order for order in orders if order[1] == "KRW"]
+        elif side == "usd":
+            orders = [order for order in orders if order[1] == "USD"]
+        return orders
 
     def _build_orders(
         self,

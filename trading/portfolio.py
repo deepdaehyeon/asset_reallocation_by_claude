@@ -327,6 +327,29 @@ def route_accounts(econ: dict, cur_k: dict, cur_u: dict,
     return alloc_k, alloc_u
 
 
+def route_accounts_by_priority(
+    econ: dict, krw_room: float, usd_room: float
+) -> Tuple[dict, dict]:
+    """config에 선언된 그룹 순서대로 KRW를 먼저 채우고 나머지를 USD에 배정한다.
+
+    고정 포트폴리오의 계좌 역할을 강제할 때 사용한다. 현재 보유 계좌를 보존하지 않으므로
+    최초 전환 때는 계좌 간 재배치가 발생하지만, S&P/QQQ 국내 우선 같은 명시적 역할을 지킨다.
+    """
+    alloc_k = {group: 0.0 for group in econ}
+    alloc_u = {group: 0.0 for group in econ}
+    used_k = 0.0
+    used_u = 0.0
+    for group, target in econ.items():
+        add_k = min(target, max(0.0, krw_room - used_k))
+        alloc_k[group] = add_k
+        used_k += add_k
+        remaining = target - add_k
+        add_u = min(remaining, max(0.0, usd_room - used_u))
+        alloc_u[group] = add_u
+        used_u += add_u
+    return alloc_k, alloc_u
+
+
 def derive_account_weights(
     targets: dict,
     config: dict,
@@ -340,9 +363,9 @@ def derive_account_weights(
     목표·현재보유·계좌용량으로 각 계좌 매수/매도를 직접 계산한다(`route_accounts`). 기존 보유는
     유지하고 델타만 여유 계좌로 → 통화 왕복(역합성↔상계 교착)이 원천 소멸.
 
-      - USD 전용(commodity·MF·factor·developed·emerging): USD 계좌 채움. equity 부족분은
+      - USD 전용(semiconductor·commodity·MF·factor·developed·emerging): USD 계좌 채움. equity 부족분은
         equity_etf 그룹 KRW로 근사 대체(대체재 없음).
-      - KRW 전용(equity_sector·equity_semiconductor·bond_tips): KRW 계좌.
+      - KRW 전용(equity_sector·bond_tips): KRW 계좌.
       - 등가 그룹(equity_etf·gold·bond·cash): route_accounts로 직접 배분.
       - 잔여 USD → cash_usd(SGOV).
 
@@ -402,7 +425,8 @@ def derive_account_weights(
     # ── USD 전용 배정 (대체불가 우선; USD equity 부족분은 equity_etf 그룹 KRW 대체) ──
     usd_room = total_usd_krw * (1.0 - usd_cash_min)
     usd_pool: dict = {}
-    for cls in ("commodity", "managed_futures"):
+    # 대체 불가능한 SOXX를 가장 먼저 확보한 뒤 나머지 USD 전용 자산을 배정한다.
+    for cls in ("equity_semiconductor", "commodity", "managed_futures"):
         amt = min(targets.get(cls, 0.0) * total, usd_room)
         usd_pool[cls] = amt
         usd_room -= amt
@@ -420,7 +444,7 @@ def derive_account_weights(
     # ── KRW 전용 배정 ──
     krw_room = total_krw_only * (1.0 - krw_cash_min)
     krw_pool: dict = {}
-    for cls in ("equity_sector", "equity_semiconductor", "bond_tips"):
+    for cls in ("equity_sector", "bond_tips"):
         amt = targets.get(cls, 0.0) * total
         krw_pool[cls] = amt
         krw_room -= amt
@@ -428,7 +452,13 @@ def derive_account_weights(
 
     # ── 등가 그룹: 직접 계좌 배분 ──
     econ = {g: groups[g]["econ"] for g in groups}
-    alloc_k, alloc_u = route_accounts(econ, cur_k, cur_u, krw_room, usd_room)
+    fixed_cfg = config.get("fixed_portfolio", {}) or {}
+    if fixed_cfg.get("enabled", False) and not fixed_cfg.get(
+        "preserve_existing_account_routes", True
+    ):
+        alloc_k, alloc_u = route_accounts_by_priority(econ, krw_room, usd_room)
+    else:
+        alloc_k, alloc_u = route_accounts(econ, cur_k, cur_u, krw_room, usd_room)
 
     # ── 종목 비중 조립 ──
     krw_w: dict = {}

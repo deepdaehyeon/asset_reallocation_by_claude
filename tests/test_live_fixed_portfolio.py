@@ -11,6 +11,8 @@ sys.path.insert(0, str(ROOT / "trading"))
 sys.path.insert(0, str(ROOT / "backtest"))
 
 from data import PROXY_MAP  # noqa: E402
+from executor import _should_net_equivalent_orders  # noqa: E402
+from portfolio import derive_account_weights, merge_to_total_weights  # noqa: E402
 from run import _compute_trigger, _resolve_strategy_targets  # noqa: E402
 
 
@@ -23,6 +25,7 @@ class LiveFixedPortfolioTests(unittest.TestCase):
     def test_fixed_targets_are_the_approved_portfolio(self) -> None:
         fixed = self.config["fixed_portfolio"]
         self.assertTrue(fixed["enabled"])
+        self.assertFalse(fixed["execution_enabled"])
         self.assertEqual(
             fixed["targets"],
             {
@@ -59,9 +62,33 @@ class LiveFixedPortfolioTests(unittest.TestCase):
     def test_live_routes_match_approved_ticker_weights(self) -> None:
         routing = self.config["asset_routing"]
         self.assertEqual(routing["equity_etf"], {"379800": 0.75, "379810": 0.25})
-        self.assertEqual(routing["equity_semiconductor"], {"381180": 1.0})
+        self.assertEqual(routing["equity_semiconductor"], {"SOXX": 1.0})
         self.assertEqual(routing["equity_sector"], {"218420": 1.0})
         self.assertEqual(PROXY_MAP["381180"], "SOXX")
+
+    def test_soxx_gets_usd_first_and_equity_gets_krw_first(self) -> None:
+        targets = self.config["fixed_portfolio"]["targets"]
+        usd, krw = derive_account_weights(targets, self.config, 0.30, 0.70)
+        merged = merge_to_total_weights(usd, krw, 0.30, 0.70)
+        self.assertAlmostEqual(merged["SOXX"], 0.05)
+        domestic_equity = merged["379800"] + merged["379810"]
+        overseas_equity = merged.get("SPY", 0.0) + merged.get("QQQ", 0.0)
+        self.assertGreater(domestic_equity, overseas_equity)
+        self.assertAlmostEqual(
+            merged["379800"] / (merged["379800"] + merged["379810"]), 0.75
+        )
+        self.assertAlmostEqual(domestic_equity, 0.60)
+        self.assertAlmostEqual(overseas_equity, 0.0)
+
+    def test_account_role_transition_keeps_cross_account_orders(self) -> None:
+        self.assertFalse(_should_net_equivalent_orders(self.config))
+        rollback_config = {
+            "fixed_portfolio": {
+                "enabled": True,
+                "preserve_existing_account_routes": True,
+            }
+        }
+        self.assertTrue(_should_net_equivalent_orders(rollback_config))
 
 
 if __name__ == "__main__":
