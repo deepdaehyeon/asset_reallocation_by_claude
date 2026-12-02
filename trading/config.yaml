@@ -48,6 +48,11 @@ universe:
     currency: KRW
     exec_account: KRW
     asset_class: equity_sector
+  "381180":
+    name: "TIGER 미국필라델피아반도체나스닥"
+    currency: KRW
+    exec_account: KRW
+    asset_class: equity_semiconductor
   # ── Equity Individual 제거(2026-07-04) — 개별주(NVDA/TSLA/PLTR/LLY)는 별도 계좌에서
   #    수동 관리. equity_etf로 비중 이관해 USD 수요를 계좌 여력 안으로 눌러 오버플로·wash 제거.
   # ── Equity Developed ex-US (USD) — 글로벌 분산 ────────────────────────────
@@ -136,7 +141,19 @@ universe:
     asset_class: gold_usd
 
 # ────────────────────────────────────────────────────────────────────────────
-# 동적 자산 배분 — 레짐별 자산군 목표 비중 (합계 = 1.0)
+# 라이브 고정 포트폴리오 — 레짐·예측 없이 가격 변화의 누적 drift만 거래
+# enabled=true이면 아래 regime_targets는 비상 롤백용으로만 보존되고 매매 목표에 사용되지 않는다.
+fixed_portfolio:
+  enabled: true
+  targets:
+    equity_etf:           0.60   # S&P500 45% + Nasdaq100 15%
+    equity_semiconductor: 0.05   # SOXX 5%
+    equity_sector:        0.05   # Energy 5%
+    bond_krw:             0.10   # US Treasury 7-10Y 10%
+    cash:                 0.05   # Short Treasury 5%
+    gold:                 0.15   # Gold 15%
+
+# 동적 자산 배분 — 비상 롤백용 레짐별 목표 비중 (합계 = 1.0)
 #
 # ※ 실제 실행 시에는 HMM 사후 확률로 가중 평균(Continuous Exposure)이 적용된다.
 #    이 값은 극단 레짐(확률 100%)일 때의 순수 배분이다.
@@ -250,13 +267,15 @@ regime_targets:
 # 자산군 → 종목 매핑 (within-class 상대 비중, 고정)
 asset_routing:
   equity_etf:          # KRW 계좌 전용
-    "379800": 0.64
-    "379810": 0.36
+    "379800": 0.75
+    "379810": 0.25
   equity_factor:       # USD 계좌 전용 — VTV(Large Value) + AVUV(Small Value)
     VTV:  0.60
     AVUV: 0.40
   equity_sector:       # KRW 계좌 전용 — 218420(미국S&P500에너지) 100%
     "218420": 1.00
+  equity_semiconductor: # KRW 계좌 전용 — 381180(미국필라델피아반도체) 100%
+    "381180": 1.00
   # equity_individual 라우팅 제거(2026-07-04) — 개별주 별도 계좌 관리
   equity_developed:    # USD 계좌 전용 — 선진 ex-US
     VEA:  1.00
@@ -280,8 +299,8 @@ asset_routing:
   cash_usd:            # USD 계좌 전용 — 초과 USD 잔여 흡수 (단기 T-Bill)
     SGOV: 1.00
   equity_etf_usd:      # USD 계좌 전용 — 역합성(equity_etf KRW 초과분) SPY+QQQ (KRW 379800/379810 대칭)
-    SPY: 0.64
-    QQQ: 0.36
+    SPY: 0.75
+    QQQ: 0.25
   gold_usd:            # USD 계좌 전용 — 역합성(gold KRW 초과분) GLD
     GLD: 1.00
 
@@ -322,23 +341,14 @@ equivalence_groups:
 # 레짐 블렌딩으로 인한 과집중 방지. 초과분은 cash로 이동.
 # 누락 자산군 (의도):
 #   equity_etf, bond_krw, bond_usd, cash — 흡수 자산이라 cap 두면 USD 부족 흡수 경로가 막힘
-class_max_weight:
-  equity_factor:     0.10   # VTV+AVUV — Reflation·Stagflation 8%가 최대, +2pp 여유
-  equity_sector:     0.10   # 218420 — Reflation 7%가 최대, +3pp 여유
-  # equity_individual 상한 제거(2026-07-04) — 개별주 접기
-  equity_developed:  0.05   # VEA — 글로벌 분산, 작은 비중 유지
-  equity_emerging:   0.03   # VWO — 신흥국, 더 작은 비중
-  commodity:         0.20   # DBC — Stagflation 20%가 최대
-  managed_futures:   0.12   # DBMF — 횡보장 약점 고려
-  bond_tips:         0.10   # 468370 — Stagflation 8%가 최대, 약간의 여유
-  gold:              0.18   # 전천후 헤지 — 과대 비중 방지
+class_max_weight: {}
 
 # ── 변동성 타겟팅 ────────────────────────────────────────────────────────────
 # portfolio EWMA vol 기반 (SPY realized vol 아님)
 # regime_target_vol: 레짐별 목표 변동성 (레짐 미지정 시 target_vol 사용)
 # floor: 최소 equity 유지율 (1.0 - floor = 최대 축소율)
 vol_targeting:
-  enabled: true
+  enabled: false
   target_vol:  0.10        # 레짐 미지정 시 기본값
   # 2026-06-17: 전 레짐 ×1.25 상향(방어 발동선 완화). 사용자 채택 — 회전율 절감 우선.
   #   target_vol 상향 스윕(×1.0~2.0+OFF)에서 ×1.25가 위기 추가낙폭 -0.3%p로 최소이면서
@@ -371,13 +381,13 @@ vol_targeting:
 # 라이브 churn을 줄이고, 회복 구간에 풀로 참여해 underwater 기간을 단축한다.
 # 채택 근거·스윕: docs/experiment_2026-06-12_core_satellite.md (고정 4지표 기준 core30 채택).
 core_satellite:
-  enabled: true
+  enabled: false
   core_ratio: 0.30          # 코어(Goldilocks 고정) 비중 — 4지표 종합 스윗스팟
   core_regime: Goldilocks   # 코어로 고정할 레짐
 
 # HMM + RF 앙상블 레짐 모델
 hmm:
-  enabled: true
+  enabled: false
   lookback_days: 500       # HMM 학습 윈도우 (거래일)
   predict_lookback: 60     # 추론 시 사용할 시퀀스 길이 — 전이 확률 문맥 반영
   min_samples: 100
@@ -548,7 +558,7 @@ rebalancing:
   #   강제 리밸런스. 백테스트(2010-2025)에서 완전 redundant — drift가 주당 ~90% 발동해 비중을
   #   움직이는 레짐 변화는 이미 포섭. on/off Sharpe Δ≤0.001, 리밸 ≤2회 차이.
   regime_change_trigger:      false
-  drift_threshold:            0.05   # 전체 포트폴리오 drift > 5%p 시 리밸런싱 트리거
+  drift_threshold:            0.06   # L1 drift 6%p = 실제 이동 필요액 약 3% 시 트리거
   # 2026-06-19: backtest _run_drift 신호드리프트 누락 버그 수정 후 재스윕한 결과,
   # 0.5~15% 전 구간에서 Martin·MaxDD·Ulcer가 거의 평평(이전 "느슨하면 위험" 결론은
   # 버그가 만든 착시)하고 5.0%가 그리드 전체 Martin 최고(2.46)면서 리밸 58%↓ —
@@ -594,6 +604,7 @@ risk:
   # 포트폴리오 -10% 전에 선제 방어해 사실상 죽은 경로였고, vol_targeting과 equity 이중
   # 축소(C1) redundancy. thresholds는 백테스트 토글·참고용으로 보존.
   drawdown_scaling_enabled: false
+  drawdown_emergency_trigger: false  # 고정 포트폴리오: 낙폭 자체는 매매 신호로 사용하지 않음
   drawdown_thresholds:
     mild:             -0.10
     moderate:         -0.20
@@ -603,6 +614,7 @@ risk:
     - equity_etf
     - equity_factor
     - equity_sector
+    - equity_semiconductor
     - equity_developed
     - equity_emerging
 

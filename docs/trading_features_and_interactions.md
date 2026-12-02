@@ -11,24 +11,25 @@
 ## A. 비중 형성 (시그널 → 목표 비중)
 
 엔진 적용 순서(`engine.py` `_target_weights`/`_compute_targets`):
-`blend_regime_targets` → **corroboration_gate**(blend) → **vol_targeting** → **core_satellite** → **class caps(동적/정적)** → **derive_account_weights**.
+라이브 현재 경로는 `fixed_portfolio.targets` → **derive_account_weights** → 누적 drift다. 아래의 구 레짐 경로
+`blend_regime_targets` → corroboration_gate → vol_targeting → core_satellite → class caps는 코드에 비상 롤백용으로 보존하지만 매매 목표에는 사용하지 않는다.
 
 ### A0. 기본 엔진 로직 (핵심 2대 — 시스템의 뼈대)
 
 | # | 기능 | 위치 | 상태/값 | 하는 일 | 핵심 상호작용 |
 |---|---|---|---|---|---|
-| A0-1 | **레짐 블렌딩 (blend_regime_targets)** | `portfolio.py:11` | ✅ | 단일 레짐을 고르지 않고 HMM 사후확률로 5개 레짐 목표비중을 가중평균(연속 노출). 갑작스런 전환 충격 완화 | **거의 모든 A′ 기능(A7~A18)이 이 blend를 가공.** core30(A1)이 30%를 덮고, vol(A0-2)이 그 위에서 equity 축소. 평활(A12·A13)이 이 blend를 늦춤 |
-| A0-2 | **vol targeting** | `portfolio.py:168` | ✅ floor 0.65, 레짐별 목표 ×1.25 | 포트폴리오 EWMA 변동성이 레짐 목표(G0.1625~C0.075, 2026-06-17 전체 ×1.25 상향) 초과 시 equity를 비례 축소(floor까지), 축소분 cash | **A6 drawdown_scaling과 이중축소(끈 이유).** A1 core30이 위성 70%로 희석. A4 VIX캡과 같은 위기에 동시 작동. floor 결론이 B1 리밸 모드에 의존. **축소분 행선지 `reduction_dest`**(cash/defensive/nonequity) A/B/C 백테스트 결과 cash 유지(분배는 de-risk 약화로 위기낙폭·Ulcer 미세 악화, 차이 노이즈 [[experiment_2026-07-04_voltarget_reduction_dest]]) |
-| A0-2b | **blend_target_vol (목표변동성 확률블렌드)** | `portfolio.py:198`, `config.vol_targeting.blend_target_vol` | ✅ true (2026-06-17 라이브 채택) | 목표변동성을 확정레짐 단계 선택 대신 blend 확률 가중평균(연속). target_vol=Σp·vol | A7 regime_timing_source(룰 단계)를 대체하는 경로 — vol 단계가 룰이 아닌 blend로. A/B: 4지표 중립·tx↓·위기방어 무손상. 라이브 run.py 배선됨(monitor가 saved_blend_probs 저장→execute가 사용). [[experiment_2026-06-17_voltarget_blend]] |
+| A0-1 | **레짐 블렌딩 (blend_regime_targets)** | `portfolio.py:11` | ⛔ 매매 우회·진단만 | HMM 사후확률로 레짐 목표를 가중평균하는 구 경로 | `fixed_portfolio.enabled=true`가 목표 선택 단계에서 완전히 우회. 비상 롤백용 코드·과거 목표 보존 |
+| A0-2 | **vol targeting** | `portfolio.py:168` | ⛔ enabled false | 변동성 상승 시 주식 축소 | 고정 비중을 훼손하므로 2026-12-02 라이브 제거 |
+| A0-2b | **blend_target_vol** | `portfolio.py:198` | ⛔ 상위 vol off | 레짐 확률로 목표변동성 계산 | vol targeting 전체가 꺼져 매매 영향 없음 |
 
 ### A1~. 부수 기능
 
 | # | 기능 | 위치 | 상태/값 | 하는 일 | 핵심 상호작용 |
 |---|---|---|---|---|---|
-| A1 | **core_satellite (core30)** | `portfolio.py:58` | ✅ ratio 0.30, Goldilocks · `core_vol_targeting` ⬜ OFF | 자산 30%를 정적 Goldilocks로 고정, 70%만 엔진 운용. 코어는 기본 vol 면제 | **vol_targeting·corroboration_gate·blend 효과를 위성 70%로 희석.** 코어는 vol 면제(회복 앵커). 옵트인 `core_vol_targeting`=ON 시 코어에도 Goldilocks vol타겟 적용 → MaxDD −1.9%p·Ulcer↓(Martin 무손실)·tx +0.28%p([[experiment_2026-06-17_core_vol_targeting_ab]]) |
+| A1 | **core_satellite (core30)** | `portfolio.py:58` | ⛔ enabled false | 구 레짐 포트폴리오의 일부를 고정 코어로 묶음 | 전체 포트폴리오가 이미 고정되어 불필요 |
 | A2 | **corroboration_gate (레버 C)** | `regime.py:1214`, `engine.py:240` | ⛔ gamma 0.0 | rule이 risk-on인데 HMM이 단독 방어면 방어질량 회수 | core30이 효과 희석, crisis_priority_threshold가 면제, blend에 직접 작용 |
-| A3 | **class_max_weight (정적 상한)** | `portfolio.py:124` | ✅ | 자산군별 비중 상한, 초과분 cash | vol/core 적용 *후* 작동. equity_etf·bond·cash는 흡수자산이라 cap 없음 |
-| A4 | **dynamic_class_caps (VIX 동적 상한)** | `portfolio.py:144` | ✅ | VIX>30 시 commodity·equity_individual 상한 50%↓, >25 시 25%↓ | A3 위에 덧씌움. VIX 신호가 vol_targeting과 같은 위기에 동시 작동 |
+| A3 | **class_max_weight (정적 상한)** | `portfolio.py:124` | ⛔ `{}` | 자산군별 비중 상한 | 고정 목표를 바꾸지 않도록 제거 |
+| A4 | **dynamic_class_caps (VIX 동적 상한)** | `portfolio.py:144` | ⛔ 상한표 없음 | VIX에 따라 상한 축소 | 고정 목표를 바꾸지 않도록 제거 |
 | A5 | **transition_phase** | `engine.py`, `regime_filter` | ⛔ days 0, **타깃 삭제 2026-07-01** | 레짐 전환 후 N일 Transition 비중(risk-off) | 켜면 blend·vol과 별개로 진입 비중 깎음(over-protection으로 보류). `regime_targets.Transition` 블록은 2026-07-01 제거 — 기계장치(transition_phase 인자·_check_transition)는 보존되나 `transition_days:0`이라 비활성. 되살리려면 config에 Transition 블록 복원 + days>0 (없으면 portfolio.py:34가 일반 blend로 폴백) |
 | A6 | **drawdown_scaling (risk controls)** | `portfolio.py:388`, `run.py:520` | ⛔ | DD -10/-20/-30%에 equity 75/40/10%로 축소 | **vol_targeting과 이중 축소(redundant)** — 끈 핵심 이유. 켜면 회복기간 악화 |
 | A6b | **stagflation_subregime (실질금리 분기)** | `engine.py:_subregime_config` | ⛔ enabled false | 긴축형 스태그(real_rate_chg_3m≥0)면 Stagflation의 비중(tightening_targets)·vol목표(tightening_vol)·floor(tightening_floor)를 교체 | blend·vol_targeting에 작용. **세 채널 전부 OOS 개선 실패**: 비중=core30·vol흡수(experiment_2026-06-15_stagflation_subregime_oos), vol목표=floor클램프로 무효, floor=역효과(MaxDD무방어·수익훼손, experiment_2026-06-15_stagflation_voltighten_floor_oos). knob 보존·off. 진단(실질금리 분기축)은 견고하나 vol 채널로 개선 불가 |
@@ -36,6 +37,7 @@
 | A6d | **reactive_dip_buying (예측 없는 급락 대응 후보)** | `scripts/experiment_buy_the_dip_overlay.py` | ⛔ 실험 전용·라이브 미배선 | 고정 분산 85% + BIL 15%에서 SPY·QQQ·SOXX가 자산별 최근 변동성 대비 실제 급락할 때 다음 거래일 3회 분할매수, 확인된 회복 뒤 매도 | **현행 blend·vol·core30·drift와 섞으면 매수/매도 상쇄**라 독립 장부로 격리. BIL만 쓰면 고정 보유 대비 Martin 1.40→1.45·Ulcer 4.85→4.80·회복 130→120일로 소폭 개선; 기본자산까지 팔면 비용 1.78→4.37%·누적 기본자산 매도 252%로 악화. 현행 참고 Martin 2.44보다 낮아 미채택. [[experiment_2026-12-02_reactive_dip_buying]] |
 | A6e | **fixed_portfolio_only (레짐 없는 고정 포트폴리오 후보)** | `scripts/compare_fixed_portfolios_2026.py` | ⛔ 실험 전용·라이브 미배선 | 모든 레짐 목표를 같은 고정 비중으로 통일하고 HMM·blend·vol·core·DD·cap을 제거, drift 5% 리밸만 유지 | 시스템 시간평균 고정은 최신 현행 참고 대비 Martin 1.39>1.269·Ulcer 3.33<3.98·회복 110<123일·비용 0.32%<8.63%로 우호적이나 롤3y최악·COVID 열세. **전체기간 평균 비중의 미래정보 오염** 때문에 라이브 미채택, train에서 비중 산출→OOS 고정 검증 필요. 단순 50/30/20은 Martin 1.15로 기각. [[experiment_2026-12-02_fixed_portfolio_vs_regime]] |
 | A6f | **daily_asset_group_bands (미국 70/방어15/금15 고정 밴드)** | `scripts/experiment_us_tilt_band_rebalancing.py` | ⛔ 실험 전용·라이브 미배선 | 매일 자산·그룹 실제 비중을 확인하고 사전 고정 범위를 벗어나면 목표로 복귀. 레짐·vol·core·DD·cap·급락장부 모두 배제 | 무리밸런싱 대비 Martin 1.30→1.67·Ulcer 6.51→4.67·회복 105→77일 개선. 그러나 연 1회가 Martin 1.71·Ulcer 4.53으로 우위라 매일 자동매매 우월성은 기각. 에너지 14회·금 7회가 29회 거래를 주도. 모니터링 후보 보존, 라이브 미채택. [[experiment_2026-12-02_us_tilt_daily_band]] |
+| A6g | **fixed_portfolio_live (미국70/방어15/금15)** | `run.py:_resolve_strategy_targets`, `config.fixed_portfolio` | ✅ 2026-12-02 라이브 채택 | S&P45·QQQ15·SOXX5·에너지5·중기채10·초단기채5·금15를 고정하고 모든 예측 결과를 목표에서 배제 | 누적 L1 drift 6%(실제 이동액 약 3%)만 시장발 트리거. HMM·vol·core·cap·DD비상 off. 원화/달러 등가 ETF는 합산. [[feature_2026-12-02_fixed_portfolio_live]] |
 
 ## A′. 레짐 라벨/신뢰도 가공 (acting regime·blend를 흔드는 기능)
 
@@ -60,15 +62,15 @@
 
 ## B. 리밸런싱 트리거 (언제 매매할지)
 
-`run.py:_compute_trigger` 우선순위: ①DD비상 → ②지연매수 → ③쿨다운 → ④레짐전환 → ⑤drift.
+`run.py:_compute_trigger` 현재 우선순위: ①실패매도/지연매수 복구 → ②쿨다운 → ③누적 drift. DD비상과 레짐전환은 꺼져 있다.
 
 | # | 기능 | 위치 | 상태/값 | 하는 일 | 핵심 상호작용 |
 |---|---|---|---|---|---|
-| B1 | **drift_threshold (전체 포트폴리오 기준)** | `run.py:108,150` | ✅ 5.0%(2026-06-19 1.5%→5.0%) | 전체 자산 기준 drift>5%p면 트리거, KRW/USD 동일 값 사용 | 2026-06-19(`12f76ea`) 계좌별 재정규화 제거 — 분모가 작아 인위적으로 부풀려지던 drift를 백테스트와 같은 단일 전체 기준으로 통일. 같은 날 B1b 버그 수정 후 재스윕에서 0.5~15% 전 구간 위험이 거의 평평하고 5.0%가 Martin 최고+리밸 58%↓라 1.5%→5.0% 채택([[experiment_2026-06-19_drift_threshold_resweep3]]). **백테스트도 이 모드여야 함**(엔진 `_run_drift` vs `_run_calendar`). floor·vol 결론이 모드에 의존([[feedback-backtest-rebal-mode-drift]]) |
+| B1 | **drift_threshold (전체 포트폴리오 기준)** | `run.py:150`, `portfolio.py:560` | ✅ 6.0%(2026-12-02) | 전체 자산의 절대 비중차 합이 6%p를 넘으면 KRW/USD 동일 트리거. 실제 목표 복귀 이동액 약 3% | 개별종목 임계 없이 모든 차이를 누적. 원화/달러 등가 자산은 먼저 합산해 통화 이동을 drift로 오인하지 않음. 고정 목표라 가격 변화만 신규 시장신호를 만듦 |
 | B1b | **`backtest/engine.py::_run_drift` 일일 재평가 (기준선 이동)** | `backtest/engine.py` | ✅ 2026-06-19 수정 | 거래 여부와 무관하게 매일 레짐·블렌딩을 재계산해 drift를 잼(이전엔 거래일에만 목표 갱신 → 신호 드리프트 누락) | **`_run_drift` 쓰는 모든 과거 실험의 절대 수치(리밸 횟수·tx·Martin 등)가 이 수정으로 다시 이동한다** — ewma_lambda 수정([[experiment_2026-06-16_voltarget_lambda_sweep]])과 같은 종류의 "기준선 이동". 회귀검증: 2.5년 스모크테스트에서 drift=1.5% 트리거율 16%→48.5%로 급증([[experiment_2026-06-19_drift_threshold_resweep3]]) |
 | B1c | **모니터링 스케줄 1일 1회 통합** | `scripts/run_usd.sh`, launchd plist (리포 밖) | ✅ 2026-06-19 변경, 2026-06-25 시각조정 | 화~토 **04:00 KST**(서머타임=마감 1h 전, 비서머타임=마감 2h 전) monitor→usd 체인 1회. 월 monitor만(주말 trigger 새로고침). krw는 그대로 10:00, 그날 04:00 monitor 결과 사용. ⚠️ 05:00은 서머타임에 마감 동시호가 순간(16:00 EDT=05:00 KST)에 걸려 DBC·DBMF 저유동 ETF 호가 0 스킵 발생 → 04:00으로 이동 | 이전엔 09:30/23:00 두 번 모니터링해서 국장이 먼저 거래하면 그 효과가 23:00 재계산에 반영돼 미장 트리거가 깎이는 일이 가능했음(둘 다 같은 전체-drift를 쓰는데 평가 시점이 달라 생기는 불일치). 하루 1번으로 양쪽이 같은 스냅샷을 쓰게 통일. `trigger_max_age_hours`(기본 8h) 한도 내 유지가 핵심 제약 — 월요일 monitor-only가 그 안전장치 |
 | B2 | **min_rebalance_interval_days (쿨다운)** | `rebalancing` | 🔒 0 | 매매 쿨다운 | 0이면 drift>임계 즉시. DD비상·지연매수는 무시 |
-| B3 | **drawdown_emergency 트리거** | `run.py:127` | ✅ | DD≤moderate(-20%)면 쿨다운 무시 즉시 | drawdown_scaling(A6, off)과 별개로 *트리거*는 살아있음 |
+| B3 | **drawdown_emergency 트리거** | `run.py:127` | ⛔ false | DD≤moderate(-20%) 강제 트리거 | 예측·추가 방어 없이 고정 비중만 유지하기 위해 제거 |
 | B4 | **deferred_buys 트리거** | `run.py:130` | ✅ | 미처리 T+2 매수 있으면 즉시 | C4와 짝 |
 | B5 | **regime_change_trigger** | `rebalancing` | ⛔ false | 레짐변경 시 drift 우회 강제리밸 | drift가 이미 포섭(redundant) |
 | B6 | **per_ticker_drift_threshold** | `rebalancing` | 🔒 0 | 개별종목 이탈 임계 | min_order_krw(C8)가 잔주문 필터 대체 |

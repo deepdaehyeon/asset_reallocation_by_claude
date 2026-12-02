@@ -127,8 +127,9 @@ def _compute_trigger(
       5. 레짐 전환 확정
       6. drift > drift_threshold
     """
-    thresholds = config["risk"]["drawdown_thresholds"]
-    if drawdown <= thresholds["moderate"]:
+    risk_cfg = config.get("risk", {})
+    thresholds = risk_cfg["drawdown_thresholds"]
+    if risk_cfg.get("drawdown_emergency_trigger", True) and drawdown <= thresholds["moderate"]:
         return True, f"drawdown_emergency({drawdown:.1%})"
 
     if has_failed_sell:
@@ -152,6 +153,21 @@ def _compute_trigger(
         return True, f"drift({drift:.1%})"
 
     return False, f"no_trigger(drift={drift:.1%})"
+
+
+def _resolve_strategy_targets(config: dict, blend_probs: dict) -> dict:
+    """고정 포트폴리오가 켜져 있으면 예측 결과를 무시하고 고정 목표를 반환한다."""
+    fixed = config.get("fixed_portfolio", {}) or {}
+    if fixed.get("enabled", False):
+        targets = {k: float(v) for k, v in (fixed.get("targets") or {}).items()}
+        if not targets:
+            raise ValueError("fixed_portfolio.enabled=true but targets are empty")
+        if abs(sum(targets.values()) - 1.0) > 1e-9:
+            raise ValueError("fixed_portfolio targets must sum to 1")
+        if any(weight < 0 for weight in targets.values()):
+            raise ValueError("fixed_portfolio targets must be non-negative")
+        return targets
+    return blend_regime_targets(blend_probs, config)
 
 
 def _compute_side_drifts(
@@ -726,12 +742,20 @@ def run_monitor(config: dict, state: dict, messenger: Messenger, args) -> None:
 
     print("[5] 목표 비중 산출 중...")
     previous_blended_targets = state.get("saved_blended_targets") or {}
-    data_hold = not market["signal_data_valid"] and not market["crisis_data_override"]
-    if data_hold and previous_blended_targets:
+    fixed_enabled = bool((config.get("fixed_portfolio") or {}).get("enabled", False))
+    data_hold = (
+        not fixed_enabled
+        and not market["signal_data_valid"]
+        and not market["crisis_data_override"]
+    )
+    if fixed_enabled:
+        blended_targets = _resolve_strategy_targets(config, market["blend_probs"])
+        print("    [고정 포트폴리오] 레짐·예측 결과를 매매 목표에 사용하지 않음")
+    elif data_hold and previous_blended_targets:
         blended_targets = dict(previous_blended_targets)
         print("    [데이터 품질] 직전 정상 자산군 목표를 그대로 사용")
     else:
-        blended_targets = blend_regime_targets(market["blend_probs"], config)
+        blended_targets = _resolve_strategy_targets(config, market["blend_probs"])
     cls_str = "  ".join(
         f"{k}:{v:.0%}" for k, v in sorted(blended_targets.items(), key=lambda x: -x[1])
         if v >= 0.005

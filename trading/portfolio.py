@@ -342,7 +342,7 @@ def derive_account_weights(
 
       - USD 전용(commodity·MF·factor·developed·emerging): USD 계좌 채움. equity 부족분은
         equity_etf 그룹 KRW로 근사 대체(대체재 없음).
-      - KRW 전용(equity_sector·bond_tips): KRW 계좌.
+      - KRW 전용(equity_sector·equity_semiconductor·bond_tips): KRW 계좌.
       - 등가 그룹(equity_etf·gold·bond·cash): route_accounts로 직접 배분.
       - 잔여 USD → cash_usd(SGOV).
 
@@ -420,7 +420,7 @@ def derive_account_weights(
     # ── KRW 전용 배정 ──
     krw_room = total_krw_only * (1.0 - krw_cash_min)
     krw_pool: dict = {}
-    for cls in ("equity_sector", "bond_tips"):
+    for cls in ("equity_sector", "equity_semiconductor", "bond_tips"):
         amt = targets.get(cls, 0.0) * total
         krw_pool[cls] = amt
         krw_room -= amt
