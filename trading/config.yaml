@@ -145,8 +145,11 @@ universe:
 # enabled=true이면 아래 regime_targets는 비상 롤백용으로만 보존되고 매매 목표에 사용되지 않는다.
 fixed_portfolio:
   enabled: true
-  execution_enabled: false  # dry-run 검토 후 true로 전환하기 전까지 실제 주문 차단
-  preserve_existing_account_routes: false  # 역할 우선: SOXX=USD, S&P/QQQ=KRW를 기존 계좌보다 우선
+  execution_enabled: true   # 2026-12-02 월 10% 전환 dry-run 검증 후 실주문 승인
+  preserve_existing_account_routes: true   # 기존 계좌 위치 유지 — 계좌 간 공회전 방지
+  transition:
+    enabled: true
+    monthly_one_way_cap: 0.10  # 계좌별 월 최대 10%; 두 계좌 합계도 전체 자산의 약 10%
   targets:
     equity_etf:           0.60   # S&P500 45% + Nasdaq100 15%
     equity_semiconductor: 0.05   # SOXX 5%
@@ -334,10 +337,10 @@ reverse_synthetic:
 # 통화 왕복 매매를 유발한다. 같은 그룹은 합산해 그룹 총노출 변화만 drift로 센다.
 # (그룹 내 라우팅 비율은 고정이라 그룹 합산이 실제 노출 변화만 정확히 포착.) 2026-07-04.
 equivalence_groups:
-  - ["SPY", "379800"]            # S&P500
+  - ["SPY", "379800", "VTV", "AVUV"]  # 미국 주식 전환 묶음(기존 팩터 ETF 즉시 매도 방지)
   - ["QQQ", "379810"]            # Nasdaq100
   - ["GLD", "411060"]            # 금
-  - ["IEF", "SHY", "305080"]     # 미국채 (듀레이션 차이 무시 — 동일 방어자산군)
+  - ["IEF", "SHY", "305080", "468370"]  # 미국채·TIP 전환 묶음
   - ["SGOV", "469830"]           # 초단기 현금
 
 # ── 자산군별 최대 비중 상한 ──────────────────────────────────────────────────

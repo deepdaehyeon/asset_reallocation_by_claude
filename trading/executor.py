@@ -287,6 +287,30 @@ def _should_net_equivalent_orders(config: dict) -> bool:
     return not enforce_account_roles
 
 
+def _cap_orders_by_one_way(
+    orders: List[Tuple[str, str, float, str]],
+    buy_cap_krw: Optional[float],
+    sell_cap_krw: Optional[float],
+    min_order_krw: float,
+) -> List[Tuple[str, str, float, str]]:
+    """매수·매도를 각각 남은 월간 한도 안으로 비례 축소한다."""
+    total_buy = sum(amount for _, _, amount, _ in orders if amount > 0)
+    total_sell = -sum(amount for _, _, amount, _ in orders if amount < 0)
+    buy_scale = 1.0
+    sell_scale = 1.0
+    if buy_cap_krw is not None and total_buy > 0:
+        buy_scale = min(1.0, max(0.0, buy_cap_krw) / total_buy)
+    if sell_cap_krw is not None and total_sell > 0:
+        sell_scale = min(1.0, max(0.0, sell_cap_krw) / total_sell)
+
+    capped = []
+    for ticker, currency, amount, account in orders:
+        scaled = amount * (buy_scale if amount > 0 else sell_scale)
+        if abs(scaled) >= min_order_krw:
+            capped.append((ticker, currency, scaled, account))
+    return capped
+
+
 # ── SQLite 상태 관리 ─────────────────────────────────────────────────────────
 
 def _db_init(db_path: Path) -> sqlite3.Connection:
@@ -456,6 +480,8 @@ class KisRebalancer:
         self._krw_acc_cash: Dict[str, float] = {}
         # 이번 실행에서 주문된 금액(원화 환산) — run.py에서 월간 누적에 합산
         self._last_run_traded_krw: float = 0.0
+        self._last_run_bought_krw: float = 0.0
+        self._last_run_sold_krw: float = 0.0
         # 이번 회차 매도 성공 금액 (acc_name → 누적 KRW). _fetch_krw_orderable fallback에서
         # _krw_acc_cash에 더해 매도대금 보정용. rebalance() 시작 시 reset.
         self._recent_sell_proceeds_krw: Dict[str, float] = {}
@@ -944,6 +970,8 @@ class KisRebalancer:
         tracker: Optional[SettlementTracker] = None,
         side: str = "all",
         force_full_rebalance: bool = False,
+        buy_cap_krw: Optional[float] = None,
+        sell_cap_krw: Optional[float] = None,
     ) -> Tuple[List[str], List[dict], List[dict]]:
         """
         리밸런싱을 실행한다.
@@ -1013,6 +1041,19 @@ class KisRebalancer:
         elif side == "usd":
             all_orders = [(t, c, a, acc) for t, c, a, acc in all_orders if c == "USD"]
 
+        uncapped_buy = sum(a for _, _, a, _ in all_orders if a > 0)
+        uncapped_sell = -sum(a for _, _, a, _ in all_orders if a < 0)
+        all_orders = _cap_orders_by_one_way(
+            all_orders, buy_cap_krw, sell_cap_krw, self.min_order_krw
+        )
+        capped_buy = sum(a for _, _, a, _ in all_orders if a > 0)
+        capped_sell = -sum(a for _, _, a, _ in all_orders if a < 0)
+        if capped_buy + 1 < uncapped_buy or capped_sell + 1 < uncapped_sell:
+            print(
+                f"  [월간 전환 cap] 매도 {uncapped_sell:,.0f}→{capped_sell:,.0f}원, "
+                f"매수 {uncapped_buy:,.0f}→{capped_buy:,.0f}원"
+            )
+
         # 월간 누적 회전율 상한 체크 (side 필터 이후 — 실제 집행 예정 금액 기준)
         side_order_krw = sum(abs(a) for _, _, a, _ in all_orders)
         max_monthly = float(self.config.get("rebalancing", {}).get("max_monthly_turnover", 0.0))
@@ -1035,6 +1076,8 @@ class KisRebalancer:
         # 실제 체결된 의도 금액만 누적 (cap 보호 측면에선 보수적인 의도금액보다
         # 약간 작아지지만, 실패한 주문이 회전율에 잡히는 왜곡 제거).
         actual_traded_krw = 0.0
+        self._last_run_bought_krw = 0.0
+        self._last_run_sold_krw = 0.0
 
         sell_orders = [(t, c, a, acc) for t, c, a, acc in all_orders if a < 0]
         buy_orders  = [(t, c, a, acc) for t, c, a, acc in all_orders if a > 0]
@@ -1061,6 +1104,7 @@ class KisRebalancer:
                 order_log.append(result)
                 filled_amount = self._last_order_filled_amount_krw
                 actual_traded_krw += filled_amount
+                self._last_run_sold_krw += filled_amount
                 # KRW 매도 실제 체결분만 주문가능 fallback에 반영한다.
                 if currency == "KRW" and filled_amount > 0:
                     self._recent_sell_proceeds_krw[acc_name] = (
@@ -1131,6 +1175,7 @@ class KisRebalancer:
             if result:
                 order_log.append(result)
                 actual_traded_krw += self._last_order_filled_amount_krw
+                self._last_run_bought_krw += self._last_order_filled_amount_krw
                 is_funds_error = result.startswith("[오류]") and _looks_like_insufficient_funds(result)
                 unfilled = self._last_order_unfilled
                 is_timeout = bool(unfilled and unfilled.get("action") == "buy")
@@ -1175,6 +1220,8 @@ class KisRebalancer:
         total_krw_only: float,
         side: str = "all",
         force_full_rebalance: bool = True,
+        buy_cap_krw: Optional[float] = None,
+        sell_cap_krw: Optional[float] = None,
     ) -> List[Tuple[str, str, float, str]]:
         """주문을 제출하지 않고 실제 주문 생성·등가자산 상계·계좌 필터까지만 수행한다."""
         orders = self._build_orders(
@@ -1192,7 +1239,9 @@ class KisRebalancer:
             orders = [order for order in orders if order[1] == "KRW"]
         elif side == "usd":
             orders = [order for order in orders if order[1] == "USD"]
-        return orders
+        return _cap_orders_by_one_way(
+            orders, buy_cap_krw, sell_cap_krw, self.min_order_krw
+        )
 
     def _build_orders(
         self,
