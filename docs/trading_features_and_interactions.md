@@ -2,7 +2,7 @@
 
 > **요약**: ① 기본 로직(레짐 감지·블렌딩·vol targeting·레짐 기반 리밸런싱)을 제외하고, 실제 매매에 영향을 주는 모든 부수 기능을 코드(`engine.py`·`portfolio.py`·`regime.py`·`run.py`·`executor.py`·`settlement.py`)·`config.yaml`에서 추출해 (A) 비중 형성, (B) 리밸런싱 트리거, (C) 실행·계좌·결제 3계층으로 리스트업했다. ② 각 기능의 현재 on/off·값·핵심 상호작용·근거 문서를 표로 정리하고, 한 기능 실험이 다른 기능에 의해 교란/희석되는 조합(예: core30이 vol·gate를 위성 70%로 희석, vol_targeting↔drawdown_scaling 이중축소, floor 실험↔리밸 모드)을 상호작용 맵에 명시했다. ③ 이 문서는 새 기능 실험 전 반드시 확인해 "함께 켜져 있어 결과를 흐릴 수 있는 기능"을 사용자에게 미리 알리고 실험 범위(고정/토글 대상)를 합의하기 위한 레퍼런스다(CLAUDE.md 규칙5).
 
-- 최종 갱신: 2026-09-01
+- 최종 갱신: 2026-12-02
 - 범위: **기본 엔진 로직(레짐 블렌딩·vol targeting 포함) + 모든 부수 기능**. 매매에 영향을 주는 기능 전부.
 - 상태 표기: ✅켜짐 / ⛔꺼짐(코드·knob 보존) / 🔒고정값
 
@@ -33,6 +33,7 @@
 | A6 | **drawdown_scaling (risk controls)** | `portfolio.py:388`, `run.py:520` | ⛔ | DD -10/-20/-30%에 equity 75/40/10%로 축소 | **vol_targeting과 이중 축소(redundant)** — 끈 핵심 이유. 켜면 회복기간 악화 |
 | A6b | **stagflation_subregime (실질금리 분기)** | `engine.py:_subregime_config` | ⛔ enabled false | 긴축형 스태그(real_rate_chg_3m≥0)면 Stagflation의 비중(tightening_targets)·vol목표(tightening_vol)·floor(tightening_floor)를 교체 | blend·vol_targeting에 작용. **세 채널 전부 OOS 개선 실패**: 비중=core30·vol흡수(experiment_2026-06-15_stagflation_subregime_oos), vol목표=floor클램프로 무효, floor=역효과(MaxDD무방어·수익훼손, experiment_2026-06-15_stagflation_voltighten_floor_oos). knob 보존·off. 진단(실질금리 분기축)은 견고하나 vol 채널로 개선 불가 |
 | A6c | **reverse_synthetic (역합성)** | `portfolio.py` `derive_account_weights`, `config.reverse_synthetic` | ✅ enabled true (2026-07-04 신설) | KRW-native 목표가 KRW 계좌 여력 초과 시(방어+USD과잉) 등가 USD클래스(bond_krw→IEF/SHY·cash→SGOV·gold→GLD·equity_etf→SPY/QQQ)로 이동해 노출 보존, 매핑 없는 sector·tips는 축소 | forward 흡수(USD부족→KRW)의 **거울**. `usd_remaining>0`일 때만 발동 → bond_shortfall(USD부족)과 배타(순환 없음). 06-11 채권통합의 대칭 완성(IEF 재등장). SPY/QQQ/GLD universe 추가. 백테스트 usd_ratio=0.30 고정이라 미검증(라이브 전용 안전망). 현재 Goldilocks·USD37%라 미발동. [[feature_2026-07-04_reverse_synthetic]] |
+| A6d | **reactive_dip_buying (예측 없는 급락 대응 후보)** | `scripts/experiment_buy_the_dip_overlay.py` | ⛔ 실험 전용·라이브 미배선 | 고정 분산 85% + BIL 15%에서 SPY·QQQ·SOXX가 자산별 최근 변동성 대비 실제 급락할 때 다음 거래일 3회 분할매수, 확인된 회복 뒤 매도 | **현행 blend·vol·core30·drift와 섞으면 매수/매도 상쇄**라 독립 장부로 격리. BIL만 쓰면 고정 보유 대비 Martin 1.40→1.45·Ulcer 4.85→4.80·회복 130→120일로 소폭 개선; 기본자산까지 팔면 비용 1.78→4.37%·누적 기본자산 매도 252%로 악화. 현행 참고 Martin 2.44보다 낮아 미채택. [[experiment_2026-12-02_reactive_dip_buying]] |
 
 ## A′. 레짐 라벨/신뢰도 가공 (acting regime·blend를 흔드는 기능)
 
