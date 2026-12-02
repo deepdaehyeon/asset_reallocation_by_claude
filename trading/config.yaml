@@ -145,11 +145,8 @@ universe:
 # enabled=true이면 아래 regime_targets는 비상 롤백용으로만 보존되고 매매 목표에 사용되지 않는다.
 fixed_portfolio:
   enabled: true
-  execution_enabled: true   # 2026-12-02 월 10% 전환 dry-run 검증 후 실주문 승인
+  execution_enabled: true   # 저회전 전체 전환 dry-run 검증 후 실주문 승인
   preserve_existing_account_routes: true   # 기존 계좌 위치 유지 — 계좌 간 공회전 방지
-  transition:
-    enabled: true
-    monthly_one_way_cap: 0.10  # 계좌별 월 최대 10%; 두 계좌 합계도 전체 자산의 약 10%
   targets:
     equity_etf:           0.60   # S&P500 45% + Nasdaq100 15%
     equity_semiconductor: 0.05   # SOXX 5%

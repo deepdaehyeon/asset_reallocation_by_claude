@@ -170,28 +170,6 @@ def _resolve_strategy_targets(config: dict, blend_probs: dict) -> dict:
     return blend_regime_targets(blend_probs, config)
 
 
-def _transition_remaining_caps(
-    config: dict,
-    state: dict,
-    side: str,
-    side_value_krw: float,
-    current_ym: Optional[str] = None,
-) -> Tuple[Optional[float], Optional[float]]:
-    """계좌별 월 1회 방향 한도의 남은 매수·매도 금액을 반환한다."""
-    transition = ((config.get("fixed_portfolio") or {}).get("transition") or {})
-    if not transition.get("enabled", False):
-        return None, None
-    fraction = float(transition.get("monthly_one_way_cap", 0.0))
-    if fraction <= 0:
-        return None, None
-    ym = current_ym or datetime.now().strftime("%Y-%m")
-    same_month = state.get("transition_month") == ym
-    bought = float(state.get(f"transition_{side}_bought_krw", 0.0)) if same_month else 0.0
-    sold = float(state.get(f"transition_{side}_sold_krw", 0.0)) if same_month else 0.0
-    budget = max(0.0, side_value_krw * fraction)
-    return max(0.0, budget - bought), max(0.0, budget - sold)
-
-
 def _compute_side_drifts(
     current_weights: Dict[str, float],
     target_usd: Dict[str, float],
@@ -863,18 +841,6 @@ def run_monitor(config: dict, state: dict, messenger: Messenger, args) -> None:
         trigger_krw, reason_krw = False, "data_quality_hold(no_previous_target)"
         trigger_usd, reason_usd = False, "data_quality_hold(no_previous_target)"
 
-    min_order_krw = float(config.get("rebalancing", {}).get("min_order_krw", 10_000))
-    krw_buy_cap, krw_sell_cap = _transition_remaining_caps(
-        config, state, "krw", total_krw_only
-    )
-    usd_buy_cap, usd_sell_cap = _transition_remaining_caps(
-        config, state, "usd", total_usd_krw
-    )
-    if krw_buy_cap is not None and max(krw_buy_cap, krw_sell_cap) < min_order_krw:
-        trigger_krw, reason_krw = False, "monthly_transition_cap_exhausted"
-    if usd_buy_cap is not None and max(usd_buy_cap, usd_sell_cap) < min_order_krw:
-        trigger_usd, reason_usd = False, "monthly_transition_cap_exhausted"
-
     print(f"    [KRW] drift={drift_krw:.1%}  →  {'✓ 트리거' if trigger_krw else '✗ 스킵'}  ({reason_krw})")
     print(f"    [USD] drift={drift_usd:.1%}  →  {'✓ 트리거' if trigger_usd else '✗ 스킵'}  ({reason_usd})")
 
@@ -1087,23 +1053,6 @@ def run_execution(config: dict, state: dict, messenger: Messenger, args) -> None
     merged_target = merge_to_total_weights(target_usd, target_krw, total_usd_krw, total_krw_only)
     _print_targets(target_usd, target_krw, merged_target, current_weights, side, config["universe"])
 
-    side_value_krw = total_krw_only if side == "krw" else total_usd_krw
-    buy_cap_krw, sell_cap_krw = _transition_remaining_caps(
-        config, state, side, side_value_krw
-    )
-    if buy_cap_krw is not None:
-        print(
-            f"    [월간 전환 한도] {side.upper()} 남은 매수 {buy_cap_krw:,.0f}원 / "
-            f"매도 {sell_cap_krw:,.0f}원"
-        )
-        min_order_krw = float(config.get("rebalancing", {}).get("min_order_krw", 10_000))
-        if not args.dry_run and max(buy_cap_krw, sell_cap_krw) < min_order_krw:
-            print("[월간 전환 한도] 이번 달 한도 소진 → 실제 주문 실행 중단")
-            state[f"trigger_{side}"] = False
-            state[f"trigger_reason_{side}"] = "monthly_transition_cap_exhausted"
-            save_state(state)
-            return
-
     print("[8] 리밸런싱 실행...")
     if args.dry_run:
         force_full = reason.startswith(("drift", "regime_change", "drawdown_emergency", "force"))
@@ -1115,8 +1064,6 @@ def run_execution(config: dict, state: dict, messenger: Messenger, args) -> None
             total_krw_only=total_krw_only,
             side=side,
             force_full_rebalance=force_full,
-            buy_cap_krw=buy_cap_krw,
-            sell_cap_krw=sell_cap_krw,
         )
         planned.sort(key=lambda order: (order[2] > 0, order[0]))
         sell_total = sum(-amount for _, _, amount, _ in planned if amount < 0)
@@ -1163,8 +1110,6 @@ def run_execution(config: dict, state: dict, messenger: Messenger, args) -> None
             tracker=tracker,
             side=side,
             force_full_rebalance=force_full,
-            buy_cap_krw=buy_cap_krw,
-            sell_cap_krw=sell_cap_krw,
         )
 
         # 실행 성공 후 deferred_buys 교체 (성공 전 실패 시 이전 deferred_buys 보존)
@@ -1193,21 +1138,6 @@ def run_execution(config: dict, state: dict, messenger: Messenger, args) -> None
                 state["monthly_traded_krw"] = 0.0
             state["monthly_traded_krw"] = float(state.get("monthly_traded_krw", 0.0)) + rebalancer._last_run_traded_krw
 
-            transition = ((config.get("fixed_portfolio") or {}).get("transition") or {})
-            if transition.get("enabled", False):
-                if state.get("transition_month") != current_ym:
-                    state["transition_month"] = current_ym
-                    for transition_side in ("krw", "usd"):
-                        state[f"transition_{transition_side}_bought_krw"] = 0.0
-                        state[f"transition_{transition_side}_sold_krw"] = 0.0
-                state[f"transition_{side}_bought_krw"] = (
-                    float(state.get(f"transition_{side}_bought_krw", 0.0))
-                    + rebalancer._last_run_bought_krw
-                )
-                state[f"transition_{side}_sold_krw"] = (
-                    float(state.get(f"transition_{side}_sold_krw", 0.0))
-                    + rebalancer._last_run_sold_krw
-                )
         else:
             print(f"  [cooldown skip] 실행된 주문 없음 — last_rebalanced·monthly_traded 미갱신")
     finally:

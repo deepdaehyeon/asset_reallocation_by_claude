@@ -11,13 +11,9 @@ sys.path.insert(0, str(ROOT / "trading"))
 sys.path.insert(0, str(ROOT / "backtest"))
 
 from data import PROXY_MAP  # noqa: E402
-from executor import _cap_orders_by_one_way, _should_net_equivalent_orders  # noqa: E402
+from executor import _should_net_equivalent_orders  # noqa: E402
 from portfolio import derive_account_weights, merge_to_total_weights  # noqa: E402
-from run import (  # noqa: E402
-    _compute_trigger,
-    _resolve_strategy_targets,
-    _transition_remaining_caps,
-)
+from run import _compute_trigger, _resolve_strategy_targets  # noqa: E402
 
 
 class LiveFixedPortfolioTests(unittest.TestCase):
@@ -31,7 +27,7 @@ class LiveFixedPortfolioTests(unittest.TestCase):
         self.assertTrue(fixed["enabled"])
         self.assertTrue(fixed["execution_enabled"])
         self.assertTrue(fixed["preserve_existing_account_routes"])
-        self.assertEqual(fixed["transition"]["monthly_one_way_cap"], 0.10)
+        self.assertNotIn("transition", fixed)
         self.assertEqual(
             fixed["targets"],
             {
@@ -90,39 +86,6 @@ class LiveFixedPortfolioTests(unittest.TestCase):
             }
         }
         self.assertTrue(_should_net_equivalent_orders(rollback_config))
-
-    def test_monthly_transition_cap_scales_buys_and_sells_separately(self) -> None:
-        orders = [
-            ("SELL", "USD", -80.0, "USD"),
-            ("BUY1", "USD", 60.0, "USD"),
-            ("BUY2", "USD", 40.0, "USD"),
-        ]
-        capped = _cap_orders_by_one_way(orders, 50.0, 40.0, 0.0)
-        self.assertAlmostEqual(-sum(o[2] for o in capped if o[2] < 0), 40.0)
-        self.assertAlmostEqual(sum(o[2] for o in capped if o[2] > 0), 50.0)
-
-    def test_monthly_transition_cap_uses_only_remaining_budget(self) -> None:
-        state = {
-            "transition_month": "2026-12",
-            "transition_usd_bought_krw": 30.0,
-            "transition_usd_sold_krw": 70.0,
-        }
-        buy_cap, sell_cap = _transition_remaining_caps(
-            self.config, state, "usd", 1_000.0, current_ym="2026-12"
-        )
-        self.assertAlmostEqual(buy_cap, 70.0)
-        self.assertAlmostEqual(sell_cap, 30.0)
-
-        exhausted = {
-            "transition_month": "2026-12",
-            "transition_usd_bought_krw": 100.0,
-            "transition_usd_sold_krw": 100.0,
-        }
-        buy_cap, sell_cap = _transition_remaining_caps(
-            self.config, exhausted, "usd", 1_000.0, current_ym="2026-12"
-        )
-        self.assertEqual((buy_cap, sell_cap), (0.0, 0.0))
-
 
 if __name__ == "__main__":
     unittest.main()
