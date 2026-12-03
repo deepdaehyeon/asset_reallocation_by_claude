@@ -592,6 +592,12 @@ rebalancing:
   # 유동성 얇은 종목: 매수/매도를 분할하고 미체결 재시도를 확대해 체결률을 높인다.
   # 계기: 468370(TIPS, AUM ~125억) 신규 진입 시 9.5M 단일주문이 호가 깊이 초과로 timeout(2026-06-12).
   illiquid_order_handling:
+    "218420":
+      max_order_krw: 2000000   # 에너지 ETF 반복 미체결 대응: 약 200만원씩 분할
+      max_retries: 4
+      price_chase: 0.003       # 매수 ask 위·매도 bid 아래 0.3%까지 재가격
+      retry_interval_s: 30
+      max_wait_s: 180
     "468370":
       max_order_krw: 2000000   # 이 금액 이하로 분할 (약 165주씩)
       max_retries: 4           # 전체 180초 상한 안에서 재시도

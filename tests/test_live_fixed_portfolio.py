@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import io
 import sys
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import yaml
 
@@ -13,7 +17,7 @@ sys.path.insert(0, str(ROOT / "backtest"))
 from data import PROXY_MAP  # noqa: E402
 from executor import _should_net_equivalent_orders  # noqa: E402
 from portfolio import derive_account_weights, merge_to_total_weights  # noqa: E402
-from run import _compute_trigger, _resolve_strategy_targets  # noqa: E402
+from run import _compute_trigger, _resolve_strategy_targets, run_monitor  # noqa: E402
 
 
 class LiveFixedPortfolioTests(unittest.TestCase):
@@ -86,6 +90,21 @@ class LiveFixedPortfolioTests(unittest.TestCase):
             }
         }
         self.assertTrue(_should_net_equivalent_orders(rollback_config))
+
+    def test_fixed_monitor_skips_all_market_prediction(self) -> None:
+        with patch("run._run_market_analysis", side_effect=AssertionError("must not run")):
+            with redirect_stdout(io.StringIO()):
+                run_monitor(
+                    self.config,
+                    {},
+                    Mock(),
+                    SimpleNamespace(dry_run=True),
+                )
+
+    def test_energy_etf_has_illiquid_order_protection(self) -> None:
+        handling = self.config["rebalancing"]["illiquid_order_handling"]["218420"]
+        self.assertEqual(handling["max_order_krw"], 2_000_000)
+        self.assertEqual(handling["price_chase"], 0.003)
 
 if __name__ == "__main__":
     unittest.main()

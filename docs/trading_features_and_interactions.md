@@ -18,7 +18,7 @@
 
 | # | 기능 | 위치 | 상태/값 | 하는 일 | 핵심 상호작용 |
 |---|---|---|---|---|---|
-| A0-1 | **레짐 블렌딩 (blend_regime_targets)** | `portfolio.py:11` | ⛔ 매매 우회·진단만 | HMM 사후확률로 레짐 목표를 가중평균하는 구 경로 | `fixed_portfolio.enabled=true`가 목표 선택 단계에서 완전히 우회. 비상 롤백용 코드·과거 목표 보존 |
+| A0-1 | **레짐 블렌딩 (blend_regime_targets)** | `portfolio.py:11` | ⛔ 코드 보존·라이브 미실행 | HMM 사후확률로 레짐 목표를 가중평균하는 구 경로 | `fixed_portfolio.enabled=true`이면 전용 모니터가 yfinance·FRED·피처·HMM·RF·레짐 전체를 호출하지 않음. 비상 롤백용 코드만 보존. [[operation_2026-12-03_trade_review_and_fixed_monitor]] |
 | A0-2 | **vol targeting** | `portfolio.py:168` | ⛔ enabled false | 변동성 상승 시 주식 축소 | 고정 비중을 훼손하므로 2026-12-02 라이브 제거 |
 | A0-2b | **blend_target_vol** | `portfolio.py:198` | ⛔ 상위 vol off | 레짐 확률로 목표변동성 계산 | vol targeting 전체가 꺼져 매매 영향 없음 |
 
@@ -37,7 +37,7 @@
 | A6d | **reactive_dip_buying (예측 없는 급락 대응 후보)** | `scripts/experiment_buy_the_dip_overlay.py` | ⛔ 실험 전용·라이브 미배선 | 고정 분산 85% + BIL 15%에서 SPY·QQQ·SOXX가 자산별 최근 변동성 대비 실제 급락할 때 다음 거래일 3회 분할매수, 확인된 회복 뒤 매도 | **현행 blend·vol·core30·drift와 섞으면 매수/매도 상쇄**라 독립 장부로 격리. BIL만 쓰면 고정 보유 대비 Martin 1.40→1.45·Ulcer 4.85→4.80·회복 130→120일로 소폭 개선; 기본자산까지 팔면 비용 1.78→4.37%·누적 기본자산 매도 252%로 악화. 현행 참고 Martin 2.44보다 낮아 미채택. [[experiment_2026-12-02_reactive_dip_buying]] |
 | A6e | **fixed_portfolio_only (레짐 없는 고정 포트폴리오 후보)** | `scripts/compare_fixed_portfolios_2026.py` | ⛔ 실험 전용·라이브 미배선 | 모든 레짐 목표를 같은 고정 비중으로 통일하고 HMM·blend·vol·core·DD·cap을 제거, drift 5% 리밸만 유지 | 시스템 시간평균 고정은 최신 현행 참고 대비 Martin 1.39>1.269·Ulcer 3.33<3.98·회복 110<123일·비용 0.32%<8.63%로 우호적이나 롤3y최악·COVID 열세. **전체기간 평균 비중의 미래정보 오염** 때문에 라이브 미채택, train에서 비중 산출→OOS 고정 검증 필요. 단순 50/30/20은 Martin 1.15로 기각. [[experiment_2026-12-02_fixed_portfolio_vs_regime]] |
 | A6f | **daily_asset_group_bands (미국 70/방어15/금15 고정 밴드)** | `scripts/experiment_us_tilt_band_rebalancing.py` | ⛔ 실험 전용·라이브 미배선 | 매일 자산·그룹 실제 비중을 확인하고 사전 고정 범위를 벗어나면 목표로 복귀. 레짐·vol·core·DD·cap·급락장부 모두 배제 | 무리밸런싱 대비 Martin 1.30→1.67·Ulcer 6.51→4.67·회복 105→77일 개선. 그러나 연 1회가 Martin 1.71·Ulcer 4.53으로 우위라 매일 자동매매 우월성은 기각. 에너지 14회·금 7회가 29회 거래를 주도. 모니터링 후보 보존, 라이브 미채택. [[experiment_2026-12-02_us_tilt_daily_band]] |
-| A6g | **fixed_portfolio_live (미국70/방어15/금15)** | `run.py:_resolve_strategy_targets`, `config.fixed_portfolio` | ✅ 2026-12-02 라이브 채택 | S&P45·QQQ15·SOXX5·에너지5·중기채10·초단기채5·금15를 고정하고 모든 예측 결과를 목표에서 배제 | 누적 L1 drift 6%(실제 이동액 약 3%)만 시장발 트리거. SOXX는 USD 전용이고 기존 계좌 위치는 보존하며, 원화/달러 등가 ETF는 합산·상계. 실주문은 A6h 월 10% cap 적용. [[feature_2026-12-02_fixed_portfolio_live]] |
+| A6g | **fixed_portfolio_live (미국70/방어15/금15)** | `run.py:_run_fixed_monitor`, `config.fixed_portfolio` | ✅ 2026-12-02 라이브 채택 | S&P45·QQQ15·SOXX5·에너지5·중기채10·초단기채5·금15를 고정하고 모든 예측 결과를 목표에서 배제 | 누적 L1 drift 6%(실제 이동액 약 3%)만 시장발 트리거. 전용 모니터는 레짐 분석을 실행하지 않고 잔고·고정 목표·drift·미완료 주문만 확인. [[feature_2026-12-02_fixed_portfolio_live]] [[operation_2026-12-03_trade_review_and_fixed_monitor]] |
 | A6h | **low_turnover_transition (기존 유사 자산 인정·전체 전환)** | `config.fixed_portfolio.preserve_existing_account_routes`, `equivalence_groups` | ✅ 2026-12-02 라이브 채택 | 계좌 위치를 보존하고 VTV·AVUV를 S&P500 전환 자산으로 인정하되 VEA·VWO·DBC·DBMF는 정리. 월 분할 없이 다음 트리거에서 전체 전환 | 실제 계좌 한 방향 회전율 46.8%→34.1%, 약 2,700만원 절감. 월 10% 상태·주문 축소 로직은 실제 체결 전 철회. [[experiment_2026-12-02_low_turnover_transition_dry_run]] [[feature_2026-12-02_monthly_transition_cap]] |
 
 ## A′. 레짐 라벨/신뢰도 가공 (acting regime·blend를 흔드는 기능)
@@ -88,7 +88,7 @@
 | C4b | **USD 미결제 순매매 NAV 보정** | `executor.py:_compute_usd_nav_cash` | ✅ | 해외 체결기준 잔고의 현금을 `출금가능 예수금 + 미결제 매도 - 미결제 매수`로 계산. 당일 매수 종목은 이미 stocks에 들어오므로 gross 매도만 더해 매수액을 이중계산하지 않음 | **총자산·USD/KRW 비중·drift·peak·입출금 자동감지·알파·주문 수량에 직접 영향.** 주문가능 API 실패 폴백은 미결제 순매매를 제외한 출금가능 예수금만 사용해 재사용 가능 자금을 과대평가하지 않음. [[fix_2026-08-28_usd_pending_net_settlement]] |
 | C5 | **buffer_floor** | `portfolio.py:473` | ⛔ 빈 리스트 | 버퍼자산 최소비중 강제 | 모든 레짐 cash≥0.08이라 redundant |
 | C6 | **orderable cap (KRW/USD) + 잔고부족 축소 재시도** | `executor.py:952,1000`, `_execute_buy_capped` | ✅ | 매도 직후 1회 cap으로 비례 축소 + 매수 거부(APBK0952) 시 한도 재조회·금액 ~3%씩 축소 후 같은 종목 재시도(최대 2회) | 사전 cap만으로는 max_buy_qty가 T+2 매도대금 과대반영→순서상 마지막 매수가 거부됨(fix_2026-06-18). 축소 재시도로 종목 유지([[feedback-illiquid-fix-over-swap]]), 최종 실패만 C4 deferred |
-| C7 | **illiquid_order_handling + bounded fill FSM** | `executor.py:_wait_for_fill` | ✅ 468370, 종목당 180초 상한 | 얇은 종목 주문 분할·재가격. 취소 성공 후 미체결 잔량만 재주문하고, 취소 미확인 시 신규 주문 금지. timeout 매도는 잔고로 부분체결 재확인 | C10 매도우선과 결합하되 한 종목이 전체 주문을 19분 막지 않음. C15 실패매도 큐와 짝. [[fix_2026-09-01_trading_safety]] |
+| C7 | **illiquid_order_handling + bounded fill FSM** | `executor.py:_wait_for_fill` | ✅ 468370·218420, 종목당 180초 상한 | 얇은 종목 주문 분할·재가격. 취소 성공 후 미체결 잔량만 재주문하고, 취소 미확인 시 신규 주문 금지. 218420은 반복 미체결로 200만원 분할·0.3% 재가격 적용 | C10 매도우선과 결합하되 한 종목이 전체 주문을 장시간 막지 않음. C15 실패매도·지연매수 큐와 짝. [[fix_2026-09-01_trading_safety]] [[operation_2026-12-03_trade_review_and_fixed_monitor]] |
 | C8 | **min_order_krw** | `rebalancing` | 🔒 1만원 | 잔주문 필터 | B6 대체 |
 | C9 | **order_throttle_s + 잔고수량 캐시** | `rebalancing`, `executor.py` | 🔒 1.0s | 주문 간 대기 + 포트폴리오 조회에서 확보한 매도가능수량 재사용. EGW00215는 2→4초 별도 backoff | 종목별 잔고 재조회 제거로 C10 다종목 매도 시 API burst 축소 |
 | C10 | **sell-first-then-buy + orphan 매도** | `executor.py:656,1085` | ✅ | 매도로 현금 확보 후 매수, 유니버스 외 보유 청산 | orphan은 drift/target에서 제외 |

@@ -175,6 +175,28 @@ class Messenger:
         )
         self._send(text)
 
+    def send_fixed_monitor(
+        self,
+        total_krw: float,
+        drawdown: float,
+        drift_krw: float,
+        drift_usd: float,
+        trigger_krw: bool,
+        trigger_usd: bool,
+        reason_krw: str,
+        reason_usd: str,
+    ) -> None:
+        """레짐 문구 없이 고정 포트폴리오의 drift와 트리거만 알린다."""
+        krw_icon = ":bell:" if trigger_krw else ":white_circle:"
+        usd_icon = ":bell:" if trigger_usd else ":white_circle:"
+        text = (
+            f":bar_chart: *고정 포트폴리오 모니터링 완료*\n"
+            f"> 자산 `{total_krw:,.0f}원` | DD `{drawdown:+.1%}`\n"
+            f"{krw_icon} KRW drift `{drift_krw:.1%}` → {reason_krw}\n"
+            f"{usd_icon} USD drift `{drift_usd:.1%}` → {reason_usd}"
+        )
+        self._send(text)
+
     def send_dry_run(
         self,
         regime: str,

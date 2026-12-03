@@ -678,6 +678,110 @@ def _apply_risk_controls(
 
 # ── 모니터링 실행 ─────────────────────────────────────────────────────────────
 
+def _run_fixed_monitor(config: dict, state: dict, messenger: Messenger, args) -> None:
+    """고정 포트폴리오 전용 모니터: 시장 예측 없이 잔고와 drift만 확인한다."""
+    print("━" * 50)
+    print("[1] 고정 포트폴리오 모니터 — 시장 데이터·레짐 예측 생략")
+    if args.dry_run:
+        print("    [dry-run] 계좌 조회 생략 — 트리거 계산 불가")
+        print("━" * 50)
+        print("모니터링 완료 (dry-run)")
+        return
+
+    print("[2] 계좌 잔고 조회 중...")
+    rebalancer = KisRebalancer(config, messenger=messenger)
+    total_krw, total_usd_krw, total_krw_only, current_weights, drawdown = (
+        rebalancer.get_portfolio_state()
+    )
+    state["peak_krw"] = rebalancer._peak_krw
+    state["last_total_all_krw"] = rebalancer._last_total_all_krw
+    state["last_total_all_krw_at"] = datetime.now().isoformat()
+    if getattr(rebalancer, "_last_principal_krw", None) is not None:
+        state["last_principal_krw"] = rebalancer._last_principal_krw
+    if getattr(rebalancer, "_kis_profits_processed_through", None):
+        state["kis_profits_processed_through"] = rebalancer._kis_profits_processed_through
+    usd_pct = total_usd_krw / total_krw * 100 if total_krw else 0
+    krw_pct = total_krw_only / total_krw * 100 if total_krw else 0
+    print(f"    총 자산: {total_krw:,.0f} 원  │  USD {usd_pct:.1f}% / KRW {krw_pct:.1f}%")
+    print(f"    드로우다운: {drawdown:+.2%}")
+
+    print("[3] 고정 목표와 누적 이탈 계산 중...")
+    targets = _resolve_strategy_targets(config, {})
+    target_usd, target_krw = derive_account_weights(
+        targets, config, total_usd_krw, total_krw_only, current_weights=current_weights
+    )
+    drift_krw, drift_usd = _compute_side_drifts(
+        current_weights,
+        target_usd,
+        target_krw,
+        total_usd_krw,
+        total_krw_only,
+        equivalence_groups=config.get("equivalence_groups"),
+    )
+
+    today_iso = datetime.now().date().isoformat()
+    active_deferred = [
+        d for d in state.get("deferred_buys", [])
+        if d.get("expires", "9999-12-31") > today_iso
+    ]
+    has_deferred_krw = any(d.get("currency") == "KRW" for d in active_deferred)
+    has_deferred_usd = any(d.get("currency") == "USD" for d in active_deferred)
+    if has_deferred_usd:
+        has_deferred_krw = True
+    active_failed_sells = [
+        d for d in state.get("failed_sells", [])
+        if d.get("expires", "9999-12-31") > today_iso
+    ]
+    has_failed_sell_krw = any(d.get("currency") == "KRW" for d in active_failed_sells)
+    has_failed_sell_usd = any(d.get("currency") == "USD" for d in active_failed_sells)
+
+    trigger_krw, reason_krw = _compute_trigger(
+        drift_krw, False, drawdown, state.get("last_rebalanced_krw_at"), config,
+        has_deferred=has_deferred_krw, has_failed_sell=has_failed_sell_krw,
+    )
+    trigger_usd, reason_usd = _compute_trigger(
+        drift_usd, False, drawdown, state.get("last_rebalanced_usd_at"), config,
+        has_deferred=has_deferred_usd, has_failed_sell=has_failed_sell_usd,
+    )
+    print(f"    [KRW] drift={drift_krw:.1%}  →  {'✓ 트리거' if trigger_krw else '✗ 스킵'}  ({reason_krw})")
+    print(f"    [USD] drift={drift_usd:.1%}  →  {'✓ 트리거' if trigger_usd else '✗ 스킵'}  ({reason_usd})")
+
+    state.update({
+        "trigger_krw": trigger_krw,
+        "trigger_reason_krw": reason_krw,
+        "trigger_usd": trigger_usd,
+        "trigger_reason_usd": reason_usd,
+        "trigger_set_at": datetime.now().isoformat(),
+        "saved_blended_targets": targets,
+        "saved_blend_probs": {},
+        "saved_realized_vol": 0.0,
+        "saved_eff_vol": 0.0,
+        "saved_regime": "Fixed",
+        "saved_confidence": 0.0,
+        "saved_features": {},
+        "last_run_confidence": 0.0,
+        "last_run_at": datetime.now().isoformat(),
+        "last_drawdown": round(drawdown, 4),
+        "last_total_krw": float(total_krw),
+        "last_drift_krw": round(drift_krw, 4),
+        "last_drift_usd": round(drift_usd, 4),
+        "signal_data_valid": True,
+        "signal_data_reason": "fixed_portfolio_no_prediction",
+    })
+    save_state(state)
+    messenger.send_fixed_monitor(
+        total_krw=total_krw,
+        drawdown=drawdown,
+        drift_krw=drift_krw,
+        drift_usd=drift_usd,
+        trigger_krw=trigger_krw,
+        trigger_usd=trigger_usd,
+        reason_krw=reason_krw,
+        reason_usd=reason_usd,
+    )
+    print("━" * 50)
+    print("모니터링 완료")
+
 def run_monitor(config: dict, state: dict, messenger: Messenger, args) -> None:
     """
     시장 분석 + 계좌별 드리프트 계산 + 트리거 결정 → state.json 저장.
@@ -693,6 +797,11 @@ def run_monitor(config: dict, state: dict, messenger: Messenger, args) -> None:
       saved_features                     : Slack 시그널 표시용
       last_drift_krw / last_drift_usd    : 드리프트 이력
     """
+    # 레짐 기반 구 경로는 비상 롤백용으로 보존하되, 고정 포트폴리오에서는 호출하지 않는다.
+    if bool((config.get("fixed_portfolio") or {}).get("enabled", False)):
+        _run_fixed_monitor(config, state, messenger, args)
+        return
+
     market = _run_market_analysis(config, state)
 
     print("[4] 계좌 잔고 조회 중...")
