@@ -20,6 +20,7 @@ from features import compute_feature_matrix  # noqa: E402
 from fetcher import _merge_partial_fred_result  # noqa: E402
 from regime import HmmRegimeClassifier  # noqa: E402
 from run import _compute_trigger  # noqa: E402
+from messenger import Messenger  # noqa: E402
 from settlement import SettlementTracker  # noqa: E402
 
 
@@ -172,6 +173,37 @@ def test_failed_sell_persists_and_triggers() -> None:
     assert triggered and reason == "failed_sells"
 
 
+def test_account_dashboard_includes_excluded_account() -> None:
+    text = Messenger._format_account_dashboard(
+        {
+            "KRW_1": {
+                "currency": "KRW",
+                "total_krw": 40_000_000,
+                "cash_krw": 10_000_000,
+                "holdings_krw": {"379800": 30_000_000},
+                "excluded": True,
+            },
+            "USD": {
+                "currency": "USD",
+                "total_krw": 60_000_000,
+                "cash_krw": 0,
+                "holdings_krw": {"SPY": 60_000_000},
+                "excluded": False,
+            },
+        },
+        {
+            "379800": {"name": "KODEX S&P500"},
+            "SPY": {"name": "SPDR S&P 500 ETF"},
+        },
+    )
+    assert "조회 전체 `100,000,000원`" in text
+    assert "자동운용 `60,000,000원`" in text
+    assert "관리 제외 `40,000,000원`" in text
+    assert "KRW_1 (KRW)" in text and "자동관리 제외" in text
+    assert "379800 KODEX S&P500" in text and "`75.0%`" in text
+    assert "현금" in text and "`25.0%`" in text
+
+
 def main() -> None:
     tests = [
         test_optional_feature_cannot_collapse_matrix,
@@ -180,6 +212,7 @@ def main() -> None:
         test_cancel_failure_never_reorders,
         test_anchor_metric_ignores_numeric_state_permutation,
         test_failed_sell_persists_and_triggers,
+        test_account_dashboard_includes_excluded_account,
     ]
     for test in tests:
         test()

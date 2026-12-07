@@ -454,6 +454,9 @@ class KisRebalancer:
         self._krw_acc_totals: Dict[str, float] = {}
         # KRW 계좌별 실제 현금: {acc_name: cash}  (T+2 보정 전, 매수 cap용)
         self._krw_acc_cash: Dict[str, float] = {}
+        # 모니터링 표시용 전체 계좌 스냅샷. 자동매매 제외 계좌도 포함하되,
+        # 리밸런싱·성과 계산에는 기존처럼 영향을 주지 않는다.
+        self._account_snapshot: Dict[str, dict] = {}
         # 이번 실행에서 주문된 금액(원화 환산) — run.py에서 월간 누적에 합산
         self._last_run_traded_krw: float = 0.0
         # 이번 회차 매도 성공 금액 (acc_name → 누적 KRW). _fetch_krw_orderable fallback에서
@@ -696,6 +699,7 @@ class KisRebalancer:
         krw_acc_cash: Dict[str, float] = {}  # acc_name → cash
         krw_acc_purchase: Dict[str, float] = {}  # acc_name → 매입금액 합 (제외 계좌 차감용)
         purchase_amount_krw_total: float = 0.0  # 매입금액 합 (KRW 환산) — KIS profits 백엔드용
+        account_snapshot: Dict[str, dict] = {}
 
         processed_acc: set = set()
         # (acc_no, currency) → balance  — currency별 국가 분리 조회로 API 호출 최소화
@@ -743,6 +747,7 @@ class KisRebalancer:
                     amt = 0.0
                 krw_amt = amt * self.usd_krw if currency == "USD" else amt
                 holdings_krw[ticker] = holdings_krw.get(ticker, 0.0) + krw_amt
+                acc_stock_holdings[ticker] = acc_stock_holdings.get(ticker, 0.0) + krw_amt
 
                 # 매입금액(cost basis) — KIS profits 역산 백엔드용
                 try:
@@ -753,7 +758,6 @@ class KisRebalancer:
                 purchase_amount_krw_total += purch_krw
 
                 if currency == "KRW":
-                    acc_stock_holdings[ticker] = acc_stock_holdings.get(ticker, 0.0) + krw_amt
                     acc_purchase_krw += purch_krw
 
                 # 유니버스 외 종목 기록 (acc_name 포함)
@@ -820,6 +824,13 @@ class KisRebalancer:
                     print(f"  [경고] {acc_name} 예수금 변환 실패: {e} — 0 처리")
                     cash = 0.0
             cash_by_currency[currency] = cash_by_currency.get(currency, 0.0) + cash
+            account_snapshot[acc_name] = {
+                "currency": currency,
+                "total_krw": sum(acc_stock_holdings.values()) + cash,
+                "cash_krw": cash,
+                "holdings_krw": dict(acc_stock_holdings),
+                "excluded": acc_name in self.excluded_krw_accounts,
+            }
 
             if currency == "KRW":
                 krw_acc_holdings[acc_name] = acc_stock_holdings
@@ -836,6 +847,7 @@ class KisRebalancer:
             for acc in krw_acc_holdings
         }
         self._krw_acc_cash = krw_acc_cash  # T+2 보정 전 실제 현금 (매수 cap용)
+        self._account_snapshot = account_snapshot
         # NAV용 현금에는 미결제 순매매가 들어가지만, 주문가능 API 실패 시에는 이를
         # 다시 쓸 수 있다고 가정하지 않고 원래 출금가능 예수금만 보수적으로 사용한다.
         self._usd_cash_krw = usd_withdrawable_cash_krw
@@ -928,6 +940,20 @@ class KisRebalancer:
         drawdown = (total_all_krw / peak - 1.0) if peak > 0 else 0.0
 
         return universe_total_krw, total_usd_krw, total_krw_only, current_weights, drawdown
+
+    def get_account_snapshot(self) -> Dict[str, dict]:
+        """마지막 잔고 조회의 계좌별 평가액을 복사해 반환한다.
+
+        자동매매 제외 계좌도 조회 현황에는 포함한다. 이 값은 표시 전용이며
+        주문·drift·성과 계산에는 사용하지 않는다.
+        """
+        return {
+            name: {
+                **values,
+                "holdings_krw": dict(values.get("holdings_krw", {})),
+            }
+            for name, values in self._account_snapshot.items()
+        }
 
     # ──────────────────────────────────────────────
     # 리밸런싱 실행

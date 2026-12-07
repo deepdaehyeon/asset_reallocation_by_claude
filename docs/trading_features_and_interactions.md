@@ -1,8 +1,8 @@
 # 트레이딩 부수 기능 지도 + 상호작용 (실험 범위 설정용)
 
-> **요약**: ① 기본 로직(레짐 감지·블렌딩·vol targeting·레짐 기반 리밸런싱)을 제외하고, 실제 매매에 영향을 주는 모든 부수 기능을 코드(`engine.py`·`portfolio.py`·`regime.py`·`run.py`·`executor.py`·`settlement.py`)·`config.yaml`에서 추출해 (A) 비중 형성, (B) 리밸런싱 트리거, (C) 실행·계좌·결제 3계층으로 리스트업했다. ② 각 기능의 현재 on/off·값·핵심 상호작용·근거 문서를 표로 정리하고, 한 기능 실험이 다른 기능에 의해 교란/희석되는 조합(예: core30이 vol·gate를 위성 70%로 희석, vol_targeting↔drawdown_scaling 이중축소, floor 실험↔리밸 모드)을 상호작용 맵에 명시했다. ③ 이 문서는 새 기능 실험 전 반드시 확인해 "함께 켜져 있어 결과를 흐릴 수 있는 기능"을 사용자에게 미리 알리고 실험 범위(고정/토글 대상)를 합의하기 위한 레퍼런스다(CLAUDE.md 규칙5).
+> **요약**: ① 기본 로직(레짐 감지·블렌딩·vol targeting·레짐 기반 리밸런싱)을 제외하고, 실제 매매와 운영 모니터링에 영향을 주는 모든 부수 기능을 코드(`engine.py`·`portfolio.py`·`regime.py`·`run.py`·`executor.py`·`settlement.py`)·`config.yaml`에서 추출해 (A) 비중 형성, (B) 리밸런싱 트리거, (C) 실행·계좌·결제 3계층으로 리스트업했다. ② 각 기능의 현재 on/off·값·핵심 상호작용·근거 문서를 표로 정리하고, 한 기능 실험이 다른 기능에 의해 교란/희석되는 조합(예: core30이 vol·gate를 위성 70%로 희석, vol_targeting↔drawdown_scaling 이중축소, floor 실험↔리밸 모드)을 상호작용 맵에 명시했다. ③ 이 문서는 새 기능 실험 전 반드시 확인해 "함께 켜져 있어 결과를 흐릴 수 있는 기능"을 사용자에게 미리 알리고 실험 범위(고정/토글 대상)를 합의하기 위한 레퍼런스다(CLAUDE.md 규칙5).
 
-- 최종 갱신: 2026-12-02
+- 최종 갱신: 2026-12-07
 - 범위: **기본 엔진 로직(레짐 블렌딩·vol targeting 포함) + 모든 부수 기능**. 매매에 영향을 주는 기능 전부.
 - 상태 표기: ✅켜짐 / ⛔꺼짐(코드·knob 보존) / 🔒고정값
 
@@ -97,6 +97,7 @@
 | C14 | **excluded_krw_accounts (성과 제외)** | `executor.py:332,681`, `rebalancing` | ✅ `["KRW_1"]` | 지정 KRW 계좌를 **없는 계좌로 취급** — 주문·비중·drift는 물론 총자산·peak·드로우다운·알파·원금에서도 전부 제외 | **C13과 강하게 상호작용**: KRW_1↔USD는 계좌번호가 같아 환전이 외부 입출금으로 안 잡히는데, 제외 기준 원금으로 보면 환전이 순유입으로 나타나 ②가 자동 감지한다. 반대로 **제외 계좌에서 수동 매매하면 실현손익이 섞여 ② 오염** |
 | C12 | **_adjust_tick** | `executor.py:238` | ✅ | 호가단위 가격 반올림 | — |
 | C15 | **failed_sells 영속 큐** | `settlement.py`, `executor.py`, `run.py` | ✅ TTL 5영업일 | timeout·오류 매도를 state에 저장하고 다음 monitor에서 쿨다운을 무시해 재시도. 실제 체결금액만 회전율·매도대금에 반영 | B4 deferred_buys의 매도 대칭. C7 timeout·C10 sell-first와 결합. 열린 주문 미확정(`unknown_open`)은 Slack 오류로 즉시 강조 |
+| C16 | **계좌별 일일 비중 대시보드** | `executor.py:get_account_snapshot`, `messenger.py:send_fixed_monitor` | ✅ 기존 monitor 때 항상 전송 | 리밸런싱 여부와 무관하게 계좌별 평가액·현금·종목 비중을 Slack 가로 막대로 표시. KRW_1도 `자동관리 제외`로 조회 표시에 포함 | **표시 전용**이라 B1 drift·주문·성과에는 영향 없음. C14 제외계좌 기준은 유지하며, 대시보드의 `조회 전체`와 성과 기준 `자동운용`을 분리 표기 |
 
 ---
 

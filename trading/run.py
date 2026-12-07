@@ -778,6 +778,8 @@ def _run_fixed_monitor(config: dict, state: dict, messenger: Messenger, args) ->
         trigger_usd=trigger_usd,
         reason_krw=reason_krw,
         reason_usd=reason_usd,
+        accounts=rebalancer.get_account_snapshot(),
+        universe=config.get("universe"),
     )
     print("━" * 50)
     print("모니터링 완료")

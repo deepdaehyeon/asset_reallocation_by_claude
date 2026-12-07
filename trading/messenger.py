@@ -36,6 +36,70 @@ class Messenger:
             print(f"[Slack 오류] {e}")
 
     @staticmethod
+    def _weight_bar(weight: float, width: int = 12) -> str:
+        """Slack 모바일에서도 깨지지 않는 단색 가로 비중 막대."""
+        bounded = max(0.0, min(1.0, float(weight)))
+        filled = int(round(bounded * width))
+        return "█" * filled + "░" * (width - filled)
+
+    @classmethod
+    def _format_account_dashboard(
+        cls,
+        accounts: Dict[str, dict],
+        universe: Optional[Dict[str, dict]] = None,
+    ) -> str:
+        """계좌별 평가액과 종목 비중을 Slack용 텍스트 그래프로 만든다."""
+        if not accounts:
+            return ""
+
+        observed_total = sum(max(0.0, float(v.get("total_krw", 0.0))) for v in accounts.values())
+        managed_total = sum(
+            max(0.0, float(v.get("total_krw", 0.0)))
+            for v in accounts.values()
+            if not v.get("excluded", False)
+        )
+        excluded_total = max(0.0, observed_total - managed_total)
+        lines = [
+            "*계좌별 현재 비중*",
+            f"> 조회 전체 `{observed_total:,.0f}원` | 자동운용 `{managed_total:,.0f}원`"
+            f" | 관리 제외 `{excluded_total:,.0f}원`",
+        ]
+
+        for account_name, values in accounts.items():
+            total = max(0.0, float(values.get("total_krw", 0.0)))
+            overall_weight = total / observed_total if observed_total > 0 else 0.0
+            excluded = bool(values.get("excluded", False))
+            tag = " · 자동관리 제외" if excluded else ""
+            currency = values.get("currency", "")
+            lines.append(
+                f"\n*{account_name} ({currency})*{tag} — `{total:,.0f}원`"
+                f" · 전체 `{overall_weight:.1%}`"
+            )
+
+            rows = list((values.get("holdings_krw") or {}).items())
+            cash = max(0.0, float(values.get("cash_krw", 0.0)))
+            if cash > 0:
+                rows.append(("CASH", cash))
+            rows.sort(key=lambda item: item[1], reverse=True)
+
+            for ticker, amount in rows:
+                if amount <= 0:
+                    continue
+                weight = amount / total if total > 0 else 0.0
+                if ticker == "CASH":
+                    label = "현금"
+                else:
+                    meta = (universe or {}).get(ticker, {})
+                    name = meta.get("name")
+                    label = f"{ticker} {name}" if name else ticker
+                lines.append(
+                    f"> `{cls._weight_bar(weight)}` {label}"
+                    f" · `{amount:,.0f}원` · `{weight:.1%}`"
+                )
+
+        return "\n".join(lines)
+
+    @staticmethod
     def _regime_prob_lines(
         hmm_probs: Optional[Dict[str, float]],
         rf_probs: Optional[Dict[str, float]],
@@ -185,6 +249,8 @@ class Messenger:
         trigger_usd: bool,
         reason_krw: str,
         reason_usd: str,
+        accounts: Optional[Dict[str, dict]] = None,
+        universe: Optional[Dict[str, dict]] = None,
     ) -> None:
         """레짐 문구 없이 고정 포트폴리오의 drift와 트리거만 알린다."""
         krw_icon = ":bell:" if trigger_krw else ":white_circle:"
@@ -195,6 +261,9 @@ class Messenger:
             f"{krw_icon} KRW drift `{drift_krw:.1%}` → {reason_krw}\n"
             f"{usd_icon} USD drift `{drift_usd:.1%}` → {reason_usd}"
         )
+        dashboard = self._format_account_dashboard(accounts or {}, universe)
+        if dashboard:
+            text = f"{text}\n\n{dashboard}"
         self._send(text)
 
     def send_dry_run(
