@@ -4595,3 +4595,6 @@
 [push_logs] 완료: 2026-12-08 10:00
 [12/09 10:00:04] [KRW] 트리거 없음 (no_trigger(drift=3.7%)) → 실행 생략
 [snapshot] /Users/kimdhyeon/asset_reallocation_by_claude/STATUS.md 생성 완료
+[main aa93b97] logs: auto-update 2026-12-09 10:00
+ 4 files changed, 8 insertions(+), 1 deletion(-)
+[push_logs] 완료: 2026-12-09 10:00
