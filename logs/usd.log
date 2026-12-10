@@ -7731,3 +7731,6 @@ USD 리밸런싱 완료
 [12/10 03:00:08] 모니터링 완료
 [12/10 03:00:09] [USD] 트리거 없음 (no_trigger(drift=3.8%)) → 실행 생략
 [snapshot] /Users/kimdhyeon/asset_reallocation_by_claude/STATUS.md 생성 완료
+[main ed61ff1] logs: auto-update 2026-12-10 03:00
+ 4 files changed, 28 insertions(+), 8 deletions(-)
+[push_logs] 완료: 2026-12-10 03:00
